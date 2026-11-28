@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../providers/app_routes.dart';
 import '../providers/auth_provider.dart';
+import '../core/constants/app_assets.dart';
 
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key});
@@ -96,6 +97,20 @@ class _LoginScreenState extends State<LoginScreen> {
             ],
           ],
         ),
+      body: Center(
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Image.asset(AppAssets.logo, width: 80),
+            const SizedBox(height: 20),
+            ElevatedButton(
+              onPressed: () {
+                Navigator.pushNamed(context, AppRoutes.home);
+              },
+              child: const Text('Login'),
+            ),
+          ],
+        )
       ),
     );
   }
