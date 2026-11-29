@@ -1,12 +1,16 @@
 import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+import '../models/bill_model.dart';
 import '../core/constants/app_assets.dart';
 import '../core/theme/app_theme.dart';
 import '../providers/app_routes.dart';
+import '../providers/auth_provider.dart';
+import '../providers/split_bill_provider.dart';
 
 /// Ringkasan satu tagihan untuk kartu di beranda.
-/// TODO(backend): petakan dari model asli di folder models/.
 class _Bill {
   const _Bill({
+    required this.id,
     required this.place,
     required this.total,
     required this.date,
@@ -14,13 +18,14 @@ class _Bill {
     required this.memberCount,
   });
 
+  final String id;
   final String place;
   final int total;
   final String date;
   final int paidCount;
   final int memberCount;
 
-  bool get isPaid => paidCount >= memberCount;
+  bool get isPaid => memberCount > 0 && paidCount >= memberCount;
 }
 
 enum _Filter { semua, belumLunas, lunas }
@@ -56,11 +61,43 @@ class _HomeScreenState extends State<HomeScreen> {
     _Filter.lunas: 'Lunas',
   };
 
-  // TODO(backend): ambil daftar tagihan dari SplitBillProvider.
-  List<_Bill> get _bills => const <_Bill>[];
+  Future<void> _refreshBills() async {
+    await context.read<SplitBillProvider>().loadBillsWithSync(
+          fromMap: BillModel.fromJson,
+        );
+  }
 
-  // TODO(backend): ambil nama pengguna dari AuthProvider.
-  String? get _name => null;
+  @override
+  void initState() {
+    super.initState();
+    Future.microtask(() {
+      if (!mounted) return;
+      _refreshBills();
+    });
+  }
+
+  String? _displayName(AuthProvider auth) {
+    final display = auth.user?.displayName?.trim();
+    if (display != null && display.isNotEmpty) return display;
+    final email = auth.userEmail?.trim();
+    if (email != null && email.contains('@')) {
+      return email.split('@').first;
+    }
+    return null;
+  }
+
+  List<_Bill> _mapBills(List<BillModel> models) {
+    return models.map((m) {
+      return _Bill(
+        id: m.id,
+        place: m.judul.isNotEmpty ? m.judul : 'Tagihan',
+        total: m.total.round(),
+        date: '-',
+        paidCount: 0,
+        memberCount: 0,
+      );
+    }).toList();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -70,7 +107,10 @@ class _HomeScreenState extends State<HomeScreen> {
     final isDark = theme.brightness == Brightness.dark;
     final muted = cs.onSurface.withValues(alpha: 0.65);
 
-    final all = _bills;
+    final auth = context.watch<AuthProvider>();
+    final billProvider = context.watch<SplitBillProvider>();
+
+    final all = _mapBills(billProvider.bills);
     final shown = all.where((b) {
       switch (_filter) {
         case _Filter.semua:
@@ -86,47 +126,85 @@ class _HomeScreenState extends State<HomeScreen> {
       backgroundColor: isDark ? cs.surface : const Color(0xFFFAFAFF),
       bottomNavigationBar: const _BottomNav(),
       body: SafeArea(
-        child: ListView(
-          padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
-          children: [
-            Text('Dashboard Split Bill', style: text.headlineSmall),
-            const SizedBox(height: 20),
-            _Header(name: _name),
-            const SizedBox(height: 20),
-            const _HeroCard(),
-            const SizedBox(height: 28),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Text('Riwayat Split Bill',
-                    style: text.titleMedium?.copyWith(fontSize: 20)),
-                Text('${shown.length} Tagihan',
-                    style: text.bodySmall?.copyWith(color: muted)),
-              ],
-            ),
-            const SizedBox(height: 14),
-            Wrap(
-              spacing: 10,
-              runSpacing: 10,
-              children: [
-                for (final f in _Filter.values)
-                  _FilterPill(
-                    label: _labels[f]!,
-                    selected: f == _filter,
-                    onTap: () => setState(() => _filter = f),
+        child: RefreshIndicator(
+          onRefresh: _refreshBills,
+          child: ListView(
+            padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
+            children: [
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text('Dashboard Split Bill', style: text.headlineSmall),
+                  IconButton(
+                    icon: const Icon(Icons.refresh),
+                    tooltip: 'Muat ulang tagihan',
+                    onPressed:
+                        billProvider.isLoading ? null : _refreshBills,
                   ),
-              ],
-            ),
-            const SizedBox(height: 20),
-            if (shown.isEmpty)
-              _EmptyState(filter: _filter)
-            else
-              for (final b in shown)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 16),
-                  child: _BillCard(bill: b, index: all.indexOf(b)),
-                ),
-          ],
+                ],
+              ),
+              const SizedBox(height: 20),
+              _Header(name: _displayName(auth)),
+              const SizedBox(height: 20),
+              _HeroCard(
+                onTap: () async {
+                  final navigator = Navigator.of(context);
+                  await navigator.pushNamed(AppRoutes.createBill);
+                  if (!mounted) return;
+                  await _refreshBills();
+                },
+              ),
+              const SizedBox(height: 28),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text('Riwayat Split Bill',
+                      style: text.titleMedium?.copyWith(fontSize: 20)),
+                  Text('${shown.length} Tagihan',
+                      style: text.bodySmall?.copyWith(color: muted)),
+                ],
+              ),
+              const SizedBox(height: 14),
+              Wrap(
+                spacing: 10,
+                runSpacing: 10,
+                children: [
+                  for (final f in _Filter.values)
+                    _FilterPill(
+                      label: _labels[f]!,
+                      selected: f == _filter,
+                      onTap: () => setState(() => _filter = f),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 20),
+              if (billProvider.isLoading && all.isEmpty)
+                const Padding(
+                  padding: EdgeInsets.only(top: 48),
+                  child: Center(child: CircularProgressIndicator()),
+                )
+              else if (shown.isEmpty)
+                _EmptyState(filter: _filter)
+              else
+                for (final b in shown)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 16),
+                    child: _BillCard(
+                      bill: b,
+                      index: all.indexOf(b),
+                      onTap: () async {
+                        await Navigator.pushNamed(
+                          context,
+                          AppRoutes.billDetail,
+                          arguments: b.id,
+                        );
+                        if (!mounted) return;
+                        await _refreshBills();
+                      },
+                    ),
+                  ),
+            ],
+          ),
         ),
       ),
     );
@@ -148,7 +226,6 @@ class _Header extends StatelessWidget {
 
     return Row(
       children: [
-        // TODO: ganti dengan foto profil pengguna.
         CircleAvatar(
           radius: 28,
           backgroundColor: extra.inputFill,
@@ -205,7 +282,9 @@ class _Header extends StatelessWidget {
 
 /// Kartu krem "Input Split Bill".
 class _HeroCard extends StatelessWidget {
-  const _HeroCard();
+  const _HeroCard({required this.onTap});
+
+  final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
@@ -219,7 +298,7 @@ class _HeroCard extends StatelessWidget {
       borderRadius: BorderRadius.circular(32),
       child: InkWell(
         borderRadius: BorderRadius.circular(32),
-        onTap: () => Navigator.pushNamed(context, AppRoutes.createBill),
+        onTap: onTap,
         child: Padding(
           padding: const EdgeInsets.all(20),
           child: Row(
@@ -309,10 +388,15 @@ class _FilterPill extends StatelessWidget {
 }
 
 class _BillCard extends StatelessWidget {
-  const _BillCard({required this.bill, required this.index});
+  const _BillCard({
+    required this.bill,
+    required this.index,
+    required this.onTap,
+  });
 
   final _Bill bill;
   final int index;
+  final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
@@ -329,7 +413,7 @@ class _BillCard extends StatelessWidget {
       borderRadius: BorderRadius.circular(32),
       child: InkWell(
         borderRadius: BorderRadius.circular(32),
-        onTap: () => Navigator.pushNamed(context, AppRoutes.billDetail),
+        onTap: onTap,
         child: Padding(
           padding: const EdgeInsets.all(24),
           child: Column(
@@ -338,7 +422,10 @@ class _BillCard extends StatelessWidget {
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  _StatusBadge(isPaid: bill.isPaid),
+                  _StatusBadge(
+                    isPaid: bill.isPaid,
+                    memberCount: bill.memberCount,
+                  ),
                   Container(
                     width: 56,
                     height: 56,
@@ -363,15 +450,21 @@ class _BillCard extends StatelessWidget {
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
                   _InfoChip(bill.date),
-                  bill.isPaid
-                      ? _InfoChip(
-                          'Lunas • ${bill.memberCount} orang',
-                          icon: Icons.check_circle_outline,
-                        )
-                      : _InfoChip(
-                          '${bill.paidCount}/${bill.memberCount} orang lunas',
-                          icon: Icons.group_outlined,
-                        ),
+                  if (bill.memberCount == 0)
+                    const _InfoChip(
+                      'Belum ada anggota',
+                      icon: Icons.group_outlined,
+                    )
+                  else if (bill.isPaid)
+                    _InfoChip(
+                      'Lunas • ${bill.memberCount} orang',
+                      icon: Icons.check_circle_outline,
+                    )
+                  else
+                    _InfoChip(
+                      '${bill.paidCount}/${bill.memberCount} orang lunas',
+                      icon: Icons.group_outlined,
+                    ),
                 ],
               ),
             ],
@@ -383,14 +476,24 @@ class _BillCard extends StatelessWidget {
 }
 
 class _StatusBadge extends StatelessWidget {
-  const _StatusBadge({required this.isPaid});
+  const _StatusBadge({
+    required this.isPaid,
+    required this.memberCount,
+  });
 
   final bool isPaid;
+  final int memberCount;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
+
+    final label = memberCount == 0
+        ? 'Belum ada anggota'
+        : isPaid
+            ? 'Lunas'
+            : 'Belum Lunas';
 
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
@@ -399,7 +502,7 @@ class _StatusBadge extends StatelessWidget {
         borderRadius: BorderRadius.circular(999),
       ),
       child: Text(
-        isPaid ? 'Lunas' : 'Belum Lunas',
+        label,
         style: theme.textTheme.bodySmall?.copyWith(
           fontWeight: FontWeight.w500,
           color: isPaid ? cs.onSurface : cs.onPrimary,

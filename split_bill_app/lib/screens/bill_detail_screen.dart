@@ -1,4 +1,7 @@
+import 'dart:convert';
 import 'package:flutter/material.dart';
+import '../services/local_db_service.dart';
+import '../services/sync_service.dart';
 import '../core/constants/app_assets.dart';
 import '../core/theme/app_theme.dart';
 
@@ -82,7 +85,7 @@ class _BillDetail {
   List<_Member> get unpaid => members.where((m) => !m.isPaid).toList();
   int get remaining => unpaid.fold<int>(0, (s, m) => s + m.amount);
   int get percent => total == 0 ? 0 : (collected * 100) ~/ total;
-  bool get isPaid => unpaid.isEmpty;
+  bool get isPaid => members.isNotEmpty && unpaid.isEmpty;
 
   _Member? get you {
     for (final m in members) {
@@ -100,15 +103,102 @@ class BillDetailScreen extends StatefulWidget {
 }
 
 class _BillDetailScreenState extends State<BillDetailScreen> {
+  // ---- Data lokal dan sinkron (logika Heniel) ----
+  bool _isLoading = true;
+  bool _isSyncing = false;
+  bool _initializedFromRoute = false;
+  Map<String, dynamic>? _billData;
+  int? _isSyncedFlag;
+
+  // ---- Status tampilan (edit anggota, struk) ----
   int? _editing; // indeks anggota yang panel editnya terbuka
   bool _draftPaid = false;
   _PayMethod _draftMethod = _PayMethod.cash;
   bool _receiptOpen = true;
 
-  // TODO(backend): ambil rincian dari SplitBillProvider berdasarkan id
-  // yang dikirim lewat Navigator arguments.
-  _BillDetail? _loadDetail() => null;
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (!_initializedFromRoute) {
+      _initializedFromRoute = true;
+      final arg = ModalRoute.of(context)?.settings.arguments;
+      final billId = arg is String ? arg : null;
+      _loadBillFromLocal(billId: billId);
+    }
+  }
 
+  Future<void> _loadBillFromLocal({String? billId}) async {
+    setState(() => _isLoading = true);
+
+    try {
+      final rows = await LocalDbService.instance.getAllCachedBills();
+      Map<String, dynamic>? matchedRow;
+
+      if (billId != null && billId.isNotEmpty) {
+        for (final row in rows) {
+          if (row['id']?.toString() == billId) {
+            matchedRow = row;
+            break;
+          }
+        }
+      }
+
+      // Fallback ke tagihan terbaru di SQLite jika billId kosong atau tidak ditemukan
+      matchedRow ??= rows.isNotEmpty ? rows.first : null;
+
+      if (matchedRow != null) {
+        final rawJson = matchedRow['data_json'] as String;
+        final decoded = jsonDecode(rawJson) as Map<String, dynamic>;
+        final syncedVal = matchedRow['is_synced'];
+        final isSyncedInt = syncedVal is int
+            ? syncedVal
+            : int.tryParse(syncedVal?.toString() ?? '0') ?? 0;
+
+        if (!mounted) return;
+        setState(() {
+          _billData = decoded;
+          _isSyncedFlag = isSyncedInt;
+          _isLoading = false;
+        });
+        return;
+      }
+
+      if (!mounted) return;
+      setState(() {
+        _billData = null;
+        _isSyncedFlag = null;
+        _isLoading = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _isLoading = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Gagal memuat rincian tagihan: $e')),
+      );
+    }
+  }
+
+  Future<void> _retrySyncAndReload() async {
+    if (_isSyncing) return;
+    setState(() => _isSyncing = true);
+
+    try {
+      await SyncService().syncPendingBillsToFirestore();
+      final currentId = _billData?['id']?.toString();
+      await _loadBillFromLocal(billId: currentId);
+
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Sinkronisasi tagihan diperbarui')),
+      );
+    } finally {
+      if (mounted) {
+        setState(() => _isSyncing = false);
+      }
+    }
+  }
+
+  // ---- Edit status anggota ----
   void _startEdit(int index, _Member m) {
     setState(() {
       _editing = index;
@@ -122,6 +212,66 @@ class _BillDetailScreenState extends State<BillDetailScreen> {
   void _save(_Member m) {
     // TODO(backend): simpan status lunas, metode (_draftMethod), dan waktu.
     setState(() => _editing = null);
+  }
+
+  int _toInt(Object? v) {
+    if (v is num) return v.round();
+    return (num.tryParse(v?.toString() ?? '') ?? 0).round();
+  }
+
+  /// Petakan data lokal (SQLite) ke model tampilan.
+  /// TODO(backend): data lokal belum punya anggota, item, dan biaya.
+  _BillDetail? _loadDetail() {
+    final d = _billData;
+    if (d == null) return null;
+    final total = _toInt(d['amount']);
+    return _BillDetail(
+      place: d['title']?.toString() ?? 'Tagihan',
+      dateLabel: d['updatedAt']?.toString() ?? '-',
+      itemCount: 0,
+      total: total,
+      members: const [],
+      items: const [],
+      subtotal: total,
+      charges: const [],
+    );
+  }
+
+  // ---- Tampilan ----
+  Widget _buildSyncStatus() {
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+    final extra = theme.extension<SplitInColors>()!;
+    final synced = _isSyncedFlag == 1;
+
+    return Container(
+      padding: const EdgeInsets.fromLTRB(14, 6, 6, 6),
+      decoration: BoxDecoration(
+        color: extra.inputFill,
+        borderRadius: BorderRadius.circular(999),
+      ),
+      child: Row(
+        children: [
+          Icon(
+            synced ? Icons.cloud_done_outlined : Icons.cloud_upload_outlined,
+            size: 18,
+            color: synced ? cs.secondary : cs.onSurface.withValues(alpha: 0.65),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              synced ? 'Tersinkron ke Firestore' : 'Menunggu sinkronisasi',
+              style: theme.textTheme.bodySmall,
+            ),
+          ),
+          if (!synced)
+            TextButton(
+              onPressed: _isSyncing ? null : _retrySyncAndReload,
+              child: Text(_isSyncing ? 'Menyinkronkan...' : 'Sinkronkan'),
+            ),
+        ],
+      ),
+    );
   }
 
   @override
@@ -142,19 +292,36 @@ class _BillDetailScreenState extends State<BillDetailScreen> {
         centerTitle: false,
         title: Text('Rincian Pembayaran',
             style: text.titleMedium?.copyWith(fontSize: 20)),
+        actions: [
+          IconButton(
+            onPressed: _isSyncing ? null : _retrySyncAndReload,
+            tooltip: 'Sinkronkan Ulang',
+            icon: _isSyncing
+                ? const SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Icon(Icons.sync),
+          ),
+        ],
       ),
-      body: detail == null
-          ? const _EmptyDetail()
-          : ListView(
-              padding: const EdgeInsets.fromLTRB(20, 8, 20, 32),
-              children: [
-                _SummaryCard(detail),
-                const SizedBox(height: 20),
-                _buildProgress(detail),
-                const SizedBox(height: 20),
-                _buildReceipt(detail),
-              ],
-            ),
+      body: _isLoading
+          ? const Center(child: CircularProgressIndicator())
+          : detail == null
+              ? const _EmptyDetail()
+              : ListView(
+                  padding: const EdgeInsets.fromLTRB(20, 8, 20, 32),
+                  children: [
+                    _buildSyncStatus(),
+                    const SizedBox(height: 16),
+                    _SummaryCard(detail),
+                    const SizedBox(height: 20),
+                    _buildProgress(detail),
+                    const SizedBox(height: 20),
+                    _buildReceipt(detail),
+                  ],
+                ),
     );
   }
 
@@ -578,7 +745,11 @@ class _StatusPill extends StatelessWidget {
           ),
           const SizedBox(width: 8),
           Text(
-            isPaid ? 'Lunas' : 'Belum Lunas ($paidCount/$total Terbayar)',
+            total == 0
+                ? 'Belum ada anggota'
+                : isPaid
+                    ? 'Lunas'
+                    : 'Belum Lunas ($paidCount/$total Terbayar)',
             style: theme.textTheme.bodySmall,
           ),
         ],

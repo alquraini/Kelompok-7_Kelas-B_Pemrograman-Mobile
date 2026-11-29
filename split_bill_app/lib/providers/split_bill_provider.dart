@@ -1,11 +1,21 @@
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart';
 import '../models/bill_model.dart';
 import '../models/participant_model.dart';
+import '../services/sync_service.dart';
 
 class SplitBillProvider extends ChangeNotifier {
+  final SyncService _syncService;
+  final FirebaseAuth _auth;
   final List<BillModel> _bills = [];
   bool _isLoading = false;
   String? _errorMessage;
+
+  SplitBillProvider({
+    SyncService? syncService,
+    FirebaseAuth? auth,
+  })  : _syncService = syncService ?? SyncService(),
+        _auth = auth ?? FirebaseAuth.instance;
 
   List<BillModel> get bills => List.unmodifiable(_bills);
   bool get isLoading => _isLoading;
@@ -25,6 +35,59 @@ class SplitBillProvider extends ChangeNotifier {
       ..addAll(loadedBills.map(_evaluateSettlementStatus));
     _errorMessage = null;
     notifyListeners();
+  }
+
+  /// Memuat tagihan milik uid aktif dari Firestore (simpan ke SQLite) atau fallback ke SQLite saat offline
+  Future<void> loadBillsWithSync({
+    required BillModel Function(Map<String, dynamic> map) fromMap,
+    String? userId,
+  }) async {
+    _isLoading = true;
+    _errorMessage = null;
+    notifyListeners();
+
+    try {
+      final activeUid = userId ?? _auth.currentUser?.uid;
+      final rawList =
+          await _syncService.loadBillsWithFallback(userId: activeUid);
+      final parsedBills = rawList
+          .map((item) => fromMap(Map<String, dynamic>.from(item)))
+          .toList();
+      setBills(parsedBills);
+    } catch (e) {
+      _setError('Gagal memuat data tagihan: $e');
+    } finally {
+      _isLoading = false;
+      notifyListeners();
+    }
+  }
+
+  /// Sinkronkan ulang perubahan/tagihan yang masih tertunda di SQLite ke Firestore
+  Future<void> syncPendingBills({
+    BillModel Function(Map<String, dynamic> map)? fromMap,
+    String? userId,
+  }) async {
+    _isLoading = true;
+    notifyListeners();
+
+    try {
+      final activeUid = userId ?? _auth.currentUser?.uid;
+      await _syncService.syncPendingBillsToFirestore(userId: activeUid);
+      if (fromMap != null) {
+        final rawList =
+            await _syncService.loadBillsWithFallback(userId: activeUid);
+        final parsedBills = rawList
+            .map((item) => fromMap(Map<String, dynamic>.from(item)))
+            .toList();
+        setBills(parsedBills);
+      }
+      _errorMessage = null;
+    } catch (e) {
+      _setError('Sinkronisasi ulang tertunda: $e');
+    } finally {
+      _isLoading = false;
+      notifyListeners();
+    }
   }
 
   /// SB-13 & SB-14: Perhitungan Bagi Rata + Pajak & Service Proporsional
@@ -113,7 +176,7 @@ class SplitBillProvider extends ChangeNotifier {
     required List<ParticipantModel> participants,
     double taxPercent = 0,
     double servicePercent = 0,
-    String userId = '',
+    String? userId,
     Future<void> Function(BillModel bill)? onSyncToData,
   }) async {
     if (title.trim().isEmpty) {
@@ -124,6 +187,10 @@ class SplitBillProvider extends ChangeNotifier {
       _setError('Minimal harus ada 1 peserta.');
       return false;
     }
+
+    final resolvedUserId = (userId != null && userId.isNotEmpty)
+        ? userId
+        : (_auth.currentUser?.uid ?? '');
 
     final totalTax = subtotal * (taxPercent / 100);
     final totalService = subtotal * (servicePercent / 100);
@@ -138,7 +205,7 @@ class SplitBillProvider extends ChangeNotifier {
       persentaseLayanan: servicePercent,
       peserta: participants,
       isLunas: participants.isNotEmpty && participants.every((p) => p.isPaid),
-      userId: userId,
+      userId: resolvedUserId,
     );
 
     _bills.add(newBill);

@@ -3,9 +3,12 @@ import 'package:flutter/services.dart';
 import '../core/constants/app_assets.dart';
 import '../core/theme/app_theme.dart';
 import '../providers/app_routes.dart';
+import 'package:provider/provider.dart';
+import '../providers/auth_provider.dart';
+import '../services/preferences_service.dart';
 
 /// Satu metode pembayaran (e-wallet atau rekening bank).
-/// TODO(backend): simpan dan ambil dari provider.
+
 class _Account {
   const _Account({
     required this.type,
@@ -73,6 +76,28 @@ class ProfileScreen extends StatefulWidget {
 class _ProfileScreenState extends State<ProfileScreen> {
   final List<_Account> _accounts = [];
   int? _editing; // indeks kartu yang form editnya terbuka
+  static const List<String> _currencies = ['USD', 'SGD', 'EUR', 'JPY'];
+  String _selectedCurrency = 'USD';
+
+  @override
+  void initState() {
+    super.initState();
+    _loadCurrency();
+  }
+
+  Future<void> _loadCurrency() async {
+    final saved = await PreferencesService.instance.getBaseCurrency();
+    if (!mounted) return;
+    setState(() {
+      _selectedCurrency = _currencies.contains(saved) ? saved : 'USD';
+    });
+  }
+
+  Future<void> _onCurrencyChanged(String? value) async {
+    if (value == null) return;
+    setState(() => _selectedCurrency = value);
+    await PreferencesService.instance.setBaseCurrency(value);
+  }
 
   final _editType = TextEditingController();
   final _editNumber = TextEditingController();
@@ -190,9 +215,13 @@ class _ProfileScreenState extends State<ProfileScreen> {
         ],
       ),
     );
+
     if (ok != true || !mounted) return;
-    // TODO(backend): panggil AuthProvider untuk sign out.
-    Navigator.pushNamedAndRemoveUntil(context, AppRoutes.login, (r) => false);
+    final auth = context.read<AuthProvider>();
+    final navigator = Navigator.of(context);
+    await auth.logout();
+    if (!mounted) return;
+    navigator.pushNamedAndRemoveUntil(AppRoutes.login, (r) => false);
   }
 
   // ---- Tampilan ----
@@ -221,6 +250,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
             _buildProfileCard(),
             const SizedBox(height: 20),
             _buildQrisCard(),
+            const SizedBox(height: 20),
+            _buildCurrencyCard(),
             const SizedBox(height: 28),
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -256,6 +287,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
     final text = theme.textTheme;
     final extra = theme.extension<SplitInColors>()!;
     final muted = cs.onSurface.withValues(alpha: 0.65);
+    final email = context.watch<AuthProvider>().userEmail;
 
     return _CardShell(
       padding: 20,
@@ -303,7 +335,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 ),
                 const SizedBox(height: 2),
                 Text(
-                  _phone ?? 'Nomor HP belum diisi',
+                  _phone ?? email ?? 'Nomor HP belum diisi',
                   style: text.bodySmall?.copyWith(color: muted),
                 ),
               ],
@@ -434,6 +466,69 @@ class _ProfileScreenState extends State<ProfileScreen> {
                   ),
                 ),
               ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildCurrencyCard() {
+    final theme = Theme.of(context);
+    final text = theme.textTheme;
+    final extra = theme.extension<SplitInColors>()!;
+    final muted = theme.colorScheme.onSurface.withValues(alpha: 0.65);
+
+    return _CardShell(
+      padding: 20,
+      radius: 28,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Container(
+                width: 44,
+                height: 44,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  color: extra.inputFill,
+                  shape: BoxShape.circle,
+                ),
+                child: const Icon(Icons.currency_exchange, size: 22),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('Mata Uang Dasar',
+                        style: text.titleMedium?.copyWith(fontSize: 18)),
+                    Text('Mata uang acuan aplikasi',
+                        style: text.bodySmall?.copyWith(color: muted)),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 14),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            decoration: BoxDecoration(
+              color: extra.inputFill,
+              borderRadius: BorderRadius.circular(16),
+            ),
+            child: DropdownButtonHideUnderline(
+              child: DropdownButton<String>(
+                isExpanded: true,
+                value: _selectedCurrency,
+                borderRadius: BorderRadius.circular(16),
+                items: [
+                  for (final c in _currencies)
+                    DropdownMenuItem(value: c, child: Text(c)),
+                ],
+                onChanged: _onCurrencyChanged,
+              ),
             ),
           ),
         ],
