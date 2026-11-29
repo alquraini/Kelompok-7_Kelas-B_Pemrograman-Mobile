@@ -1,26 +1,50 @@
 import 'package:firebase_auth/firebase_auth.dart';
 
 class FirebaseService {
-  final FirebaseAuth _auth = FirebaseAuth.instance;
+  final FirebaseAuth _auth;
+
+  FirebaseService({FirebaseAuth? auth}) : _auth = auth ?? FirebaseAuth.instance;
 
   /// Mengambil user yang sedang login (atau null jika belum login)
-  User? get currentUser => _auth.currentUser;
+  User? get currentUser {
+    try {
+      return _auth.currentUser;
+    } catch (_) {
+      return null;
+    }
+  }
 
   /// Stream status login user secara real-time
-  Stream<User?> get authStateChanges => _auth.authStateChanges();
+  Stream<User?> get authStateChanges {
+    try {
+      return _auth.authStateChanges();
+    } catch (_) {
+      return const Stream<User?>.empty();
+    }
+  }
 
   /// Registrasi akun baru dengan email dan password
   Future<UserCredential> register({
     required String email,
     required String password,
   }) async {
+    final cleanEmail = email.trim();
+    if (cleanEmail.isEmpty) {
+      throw Exception('Email wajib diisi.');
+    }
+    if (password.isEmpty) {
+      throw Exception('Password wajib diisi.');
+    }
+
     try {
       return await _auth.createUserWithEmailAndPassword(
-        email: email.trim(),
+        email: cleanEmail,
         password: password,
       );
     } on FirebaseAuthException catch (e) {
       throw Exception(_mapAuthError(e));
+    } catch (e) {
+      throw Exception('Gagal mendaftarkan akun: $e');
     }
   }
 
@@ -29,13 +53,23 @@ class FirebaseService {
     required String email,
     required String password,
   }) async {
+    final cleanEmail = email.trim();
+    if (cleanEmail.isEmpty) {
+      throw Exception('Email wajib diisi.');
+    }
+    if (password.isEmpty) {
+      throw Exception('Password wajib diisi.');
+    }
+
     try {
       return await _auth.signInWithEmailAndPassword(
-        email: email.trim(),
+        email: cleanEmail,
         password: password,
       );
     } on FirebaseAuthException catch (e) {
       throw Exception(_mapAuthError(e));
+    } catch (e) {
+      throw Exception('Gagal masuk ke akun: $e');
     }
   }
 
@@ -45,6 +79,8 @@ class FirebaseService {
       await _auth.signOut();
     } on FirebaseAuthException catch (e) {
       throw Exception(_mapAuthError(e));
+    } catch (e) {
+      throw Exception('Gagal keluar dari akun: $e');
     }
   }
 

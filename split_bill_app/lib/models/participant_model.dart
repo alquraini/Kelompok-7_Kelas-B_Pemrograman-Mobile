@@ -17,37 +17,38 @@ class ParticipantModel {
     this.isYou = false,
   });
 
-  factory ParticipantModel.fromJson(Map<String, dynamic> json) {
-    final rawWaktu = json['waktuBayar'] ?? json['waktu_bayar'] ?? json['paidAt'];
-    String? parsedWaktu;
-    if (rawWaktu != null && rawWaktu.toString().trim().isNotEmpty) {
-      if (rawWaktu is DateTime) {
-        parsedWaktu = rawWaktu.toIso8601String();
-      } else {
-        try {
-          final dt = (rawWaktu as dynamic).toDate();
-          if (dt is DateTime) {
-            parsedWaktu = dt.toIso8601String();
-          } else {
-            parsedWaktu = rawWaktu.toString();
-          }
-        } catch (_) {
-          parsedWaktu = rawWaktu.toString();
-        }
-      }
-    }
+  factory ParticipantModel.fromJson(Map<String, dynamic>? json) {
+    final safeJson = json ?? const <String, dynamic>{};
 
-    return ParticipantModel(
-      id: (json['id'] ?? '').toString(),
-      nama: (json['nama'] ?? json['name'] ?? '').toString(),
-      nominal: _toDouble(json['nominal'] ?? json['amount']),
-      isPaid: _toBool(json['isPaid'] ?? json['is_paid']),
-      metodeBayar:
-          (json['metodeBayar'] ?? json['metode_bayar'] ?? json['paymentMethod'] ?? '')
-              .toString(),
-      waktuBayar: parsedWaktu,
-      isYou: _toBool(json['isYou'] ?? json['is_you']),
-    );
+    try {
+      final rawWaktu =
+          safeJson['waktuBayar'] ?? safeJson['waktu_bayar'] ?? safeJson['paidAt'];
+      String? parsedWaktu = _toIsoWaktuBayar(rawWaktu);
+
+      final rawName =
+          (safeJson['nama'] ?? safeJson['name'] ?? '').toString().trim();
+
+      return ParticipantModel(
+        id: (safeJson['id'] ?? '').toString().trim(),
+        nama: rawName.isNotEmpty ? rawName : 'Peserta',
+        nominal: _toDouble(safeJson['nominal'] ?? safeJson['amount']),
+        isPaid: _toBool(safeJson['isPaid'] ?? safeJson['is_paid']),
+        metodeBayar: (safeJson['metodeBayar'] ??
+                safeJson['metode_bayar'] ??
+                safeJson['paymentMethod'] ??
+                '')
+            .toString()
+            .trim(),
+        waktuBayar: parsedWaktu,
+        isYou: _toBool(safeJson['isYou'] ?? safeJson['is_you']),
+      );
+    } catch (_) {
+      return const ParticipantModel(
+        id: '',
+        nama: 'Peserta',
+        nominal: 0.0,
+      );
+    }
   }
 
   Map<String, dynamic> toJson() {
@@ -83,6 +84,34 @@ class ParticipantModel {
     );
   }
 
+  static String? _toIsoWaktuBayar(dynamic rawWaktu) {
+    if (rawWaktu == null) return null;
+    if (rawWaktu is DateTime) {
+      return rawWaktu.toIso8601String();
+    }
+    if (rawWaktu is int) {
+      try {
+        return DateTime.fromMillisecondsSinceEpoch(rawWaktu).toIso8601String();
+      } catch (_) {
+        return null;
+      }
+    }
+    if (rawWaktu is String) {
+      final trimmed = rawWaktu.trim();
+      if (trimmed.isEmpty) return null;
+      final parsed = DateTime.tryParse(trimmed);
+      if (parsed != null) return parsed.toIso8601String();
+      return trimmed;
+    }
+    try {
+      final dt = (rawWaktu as dynamic).toDate();
+      if (dt is DateTime) return dt.toIso8601String();
+    } catch (_) {}
+
+    final fallback = rawWaktu.toString().trim();
+    return fallback.isNotEmpty ? fallback : null;
+  }
+
   static double _toDouble(dynamic value) {
     if (value == null) return 0.0;
     if (value is num) {
@@ -90,6 +119,7 @@ class ParticipantModel {
       return value.toDouble();
     }
     final cleaned = value.toString().replaceAll(',', '').trim();
+    if (cleaned.isEmpty) return 0.0;
     final parsed = double.tryParse(cleaned);
     if (parsed == null || parsed.isNaN || parsed.isInfinite) return 0.0;
     return parsed;

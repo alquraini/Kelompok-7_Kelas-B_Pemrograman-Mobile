@@ -29,34 +29,60 @@ class PreferencesService {
   static const String _keyBaseCurrency = 'pref_base_currency';
   static const String _keyTargetCurrency = 'pref_target_currency';
 
+  String _sanitizeCurrency(String? raw, String fallback) {
+    final clean = raw?.trim().toUpperCase() ?? '';
+    return clean.isNotEmpty ? clean : fallback;
+  }
+
   Future<void> setDarkMode(bool value) async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setBool(_keyDarkMode, value);
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool(_keyDarkMode, value);
+    } catch (_) {}
   }
 
   Future<bool> isDarkMode() async {
-    final prefs = await SharedPreferences.getInstance();
-    return prefs.getBool(_keyDarkMode) ?? false;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      return prefs.getBool(_keyDarkMode) ?? false;
+    } catch (_) {
+      return false;
+    }
   }
 
   Future<void> setBaseCurrency(String currency) async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(_keyBaseCurrency, currency.trim().toUpperCase());
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_keyBaseCurrency, _sanitizeCurrency(currency, 'USD'));
+    } catch (_) {}
   }
 
   Future<String> getBaseCurrency() async {
-    final prefs = await SharedPreferences.getInstance();
-    return prefs.getString(_keyBaseCurrency) ?? 'USD';
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      return _sanitizeCurrency(prefs.getString(_keyBaseCurrency), 'USD');
+    } catch (_) {
+      return 'USD';
+    }
   }
 
   Future<void> setTargetCurrency(String currency) async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(_keyTargetCurrency, currency.trim().toUpperCase());
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(
+        _keyTargetCurrency,
+        _sanitizeCurrency(currency, 'IDR'),
+      );
+    } catch (_) {}
   }
 
   Future<String> getTargetCurrency() async {
-    final prefs = await SharedPreferences.getInstance();
-    return prefs.getString(_keyTargetCurrency) ?? 'IDR';
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      return _sanitizeCurrency(prefs.getString(_keyTargetCurrency), 'IDR');
+    } catch (_) {
+      return 'IDR';
+    }
   }
 
   Future<void> saveUserSession({
@@ -64,53 +90,86 @@ class PreferencesService {
     String? userId,
     String? userEmail,
   }) async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setBool(_keyIsLoggedIn, isLoggedIn);
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool(_keyIsLoggedIn, isLoggedIn);
 
-    if (userId != null && userId.isNotEmpty) {
-      await prefs.setString(_keyUserId, userId);
-    } else if (!isLoggedIn) {
-      await prefs.remove(_keyUserId);
-    }
+      final cleanUid = userId?.trim();
+      if (cleanUid != null && cleanUid.isNotEmpty) {
+        await prefs.setString(_keyUserId, cleanUid);
+      } else if (!isLoggedIn) {
+        await prefs.remove(_keyUserId);
+      }
 
-    if (userEmail != null && userEmail.isNotEmpty) {
-      await prefs.setString(_keyUserEmail, userEmail);
-    } else if (!isLoggedIn) {
-      await prefs.remove(_keyUserEmail);
-    }
+      final cleanEmail = userEmail?.trim();
+      if (cleanEmail != null && cleanEmail.isNotEmpty) {
+        await prefs.setString(_keyUserEmail, cleanEmail);
+      } else if (!isLoggedIn) {
+        await prefs.remove(_keyUserEmail);
+      }
+    } catch (_) {}
   }
 
   Future<bool> isLoggedIn() async {
-    final prefs = await SharedPreferences.getInstance();
-    return prefs.getBool(_keyIsLoggedIn) ?? false;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      return prefs.getBool(_keyIsLoggedIn) ?? false;
+    } catch (_) {
+      return false;
+    }
   }
 
   Future<String?> getSavedUserId() async {
-    final prefs = await SharedPreferences.getInstance();
-    return prefs.getString(_keyUserId);
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final uid = prefs.getString(_keyUserId)?.trim();
+      return (uid != null && uid.isNotEmpty) ? uid : null;
+    } catch (_) {
+      return null;
+    }
   }
 
   Future<String?> getSavedUserEmail() async {
-    final prefs = await SharedPreferences.getInstance();
-    return prefs.getString(_keyUserEmail);
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final email = prefs.getString(_keyUserEmail)?.trim();
+      return (email != null && email.isNotEmpty) ? email : null;
+    } catch (_) {
+      return null;
+    }
   }
 
   Future<void> clearUserSession() async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setBool(_keyIsLoggedIn, false);
-    await prefs.remove(_keyUserId);
-    await prefs.remove(_keyUserEmail);
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool(_keyIsLoggedIn, false);
+      await prefs.remove(_keyUserId);
+      await prefs.remove(_keyUserEmail);
+    } catch (_) {}
   }
 
   Future<AppInitialPreferences> loadInitialPreferences() async {
-    final prefs = await SharedPreferences.getInstance();
-    return AppInitialPreferences(
-      isDarkMode: prefs.getBool(_keyDarkMode) ?? false,
-      isLoggedIn: prefs.getBool(_keyIsLoggedIn) ?? false,
-      userId: prefs.getString(_keyUserId),
-      userEmail: prefs.getString(_keyUserEmail),
-      baseCurrency: prefs.getString(_keyBaseCurrency) ?? 'USD',
-      targetCurrency: prefs.getString(_keyTargetCurrency) ?? 'IDR',
-    );
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final rawUid = prefs.getString(_keyUserId)?.trim();
+      final rawEmail = prefs.getString(_keyUserEmail)?.trim();
+
+      return AppInitialPreferences(
+        isDarkMode: prefs.getBool(_keyDarkMode) ?? false,
+        isLoggedIn: prefs.getBool(_keyIsLoggedIn) ?? false,
+        userId: (rawUid != null && rawUid.isNotEmpty) ? rawUid : null,
+        userEmail: (rawEmail != null && rawEmail.isNotEmpty) ? rawEmail : null,
+        baseCurrency: _sanitizeCurrency(prefs.getString(_keyBaseCurrency), 'USD'),
+        targetCurrency:
+            _sanitizeCurrency(prefs.getString(_keyTargetCurrency), 'IDR'),
+      );
+    } catch (_) {
+      return const AppInitialPreferences(
+        isDarkMode: false,
+        isLoggedIn: false,
+        baseCurrency: 'USD',
+        targetCurrency: 'IDR',
+      );
+    }
   }
 }
