@@ -85,7 +85,7 @@ class _BillDetail {
   List<_Member> get unpaid => members.where((m) => !m.isPaid).toList();
   int get remaining => unpaid.fold<int>(0, (s, m) => s + m.amount);
   int get percent => total == 0 ? 0 : (collected * 100) ~/ total;
-  bool get isPaid => unpaid.isEmpty;
+  bool get isPaid => members.isNotEmpty && unpaid.isEmpty;
 
   _Member? get you {
     for (final m in members) {
@@ -103,11 +103,18 @@ class BillDetailScreen extends StatefulWidget {
 }
 
 class _BillDetailScreenState extends State<BillDetailScreen> {
+  // ---- Data lokal dan sinkron (logika Heniel) ----
   bool _isLoading = true;
   bool _isSyncing = false;
   bool _initializedFromRoute = false;
   Map<String, dynamic>? _billData;
   int? _isSyncedFlag;
+
+  // ---- Status tampilan (edit anggota, struk) ----
+  int? _editing; // indeks anggota yang panel editnya terbuka
+  bool _draftPaid = false;
+  _PayMethod _draftMethod = _PayMethod.cash;
+  bool _receiptOpen = true;
 
   @override
   void didChangeDependencies() {
@@ -189,15 +196,9 @@ class _BillDetailScreenState extends State<BillDetailScreen> {
         setState(() => _isSyncing = false);
       }
     }
-  int? _editing; // indeks anggota yang panel editnya terbuka
-  bool _draftPaid = false;
-  _PayMethod _draftMethod = _PayMethod.cash;
-  bool _receiptOpen = true;
+  }
 
-  // TODO(backend): ambil rincian dari SplitBillProvider berdasarkan id
-  // yang dikirim lewat Navigator arguments.
-  _BillDetail? _loadDetail() => null;
-
+  // ---- Edit status anggota ----
   void _startEdit(int index, _Member m) {
     setState(() {
       _editing = index;
@@ -213,94 +214,68 @@ class _BillDetailScreenState extends State<BillDetailScreen> {
     setState(() => _editing = null);
   }
 
-  @override
-  Widget build(BuildContext context) {
-    final title = _billData?['title']?.toString() ?? 'Tagihan';
-    final id = _billData?['id']?.toString() ?? '-';
-    final amount = _billData?['amount']?.toString() ?? '-';
-    final baseCurrency = _billData?['baseCurrency']?.toString() ?? '';
-    final targetCurrency = _billData?['targetCurrency']?.toString() ?? '';
-    final updatedAt = _billData?['updatedAt']?.toString() ?? '-';
-    final statusText = _isSyncedFlag == 1
-        ? 'Tersinkron ke Firestore (is_synced = 1)'
-        : 'Menunggu sinkronisasi (is_synced = 0)';
+  int _toInt(Object? v) {
+    if (v is num) return v.round();
+    return (num.tryParse(v?.toString() ?? '') ?? 0).round();
+  }
 
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('Rincian Pembagian Tagihan'),
-        actions: [
-          IconButton(
-            onPressed: _isSyncing ? null : _retrySyncAndReload,
-            tooltip: 'Sinkronkan Ulang',
-            icon: _isSyncing
-                ? const SizedBox(
-                    width: 18,
-                    height: 18,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  )
-                : const Icon(Icons.sync),
+  /// Petakan data lokal (SQLite) ke model tampilan.
+  /// TODO(backend): data lokal belum punya anggota, item, dan biaya.
+  _BillDetail? _loadDetail() {
+    final d = _billData;
+    if (d == null) return null;
+    final total = _toInt(d['amount']);
+    return _BillDetail(
+      place: d['title']?.toString() ?? 'Tagihan',
+      dateLabel: d['updatedAt']?.toString() ?? '-',
+      itemCount: 0,
+      total: total,
+      members: const [],
+      items: const [],
+      subtotal: total,
+      charges: const [],
+    );
+  }
+
+  // ---- Tampilan ----
+  Widget _buildSyncStatus() {
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+    final extra = theme.extension<SplitInColors>()!;
+    final synced = _isSyncedFlag == 1;
+
+    return Container(
+      padding: const EdgeInsets.fromLTRB(14, 6, 6, 6),
+      decoration: BoxDecoration(
+        color: extra.inputFill,
+        borderRadius: BorderRadius.circular(999),
+      ),
+      child: Row(
+        children: [
+          Icon(
+            synced ? Icons.cloud_done_outlined : Icons.cloud_upload_outlined,
+            size: 18,
+            color: synced ? cs.secondary : cs.onSurface.withValues(alpha: 0.65),
           ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              synced ? 'Tersinkron ke Firestore' : 'Menunggu sinkronisasi',
+              style: theme.textTheme.bodySmall,
+            ),
+          ),
+          if (!synced)
+            TextButton(
+              onPressed: _isSyncing ? null : _retrySyncAndReload,
+              child: Text(_isSyncing ? 'Menyinkronkan...' : 'Sinkronkan'),
+            ),
         ],
       ),
-      body: Padding(
-        padding: const EdgeInsets.all(16),
-        child: _isLoading
-            ? const Center(child: CircularProgressIndicator())
-            : _billData == null
-                ? Center(
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        const Text('Belum ada data tagihan tersimpan di lokal.'),
-                        const SizedBox(height: 16),
-                        ElevatedButton(
-                          onPressed: () => Navigator.pop(context),
-                          child: const Text('Kembali'),
-                        ),
-                      ],
-                    ),
-                  )
-                : Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Card(
-                        child: Padding(
-                          padding: const EdgeInsets.all(16),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                title,
-                                style: Theme.of(context).textTheme.titleLarge,
-                              ),
-                              const SizedBox(height: 8),
-                              Text('ID: $id'),
-                              Text('Nominal: $amount $baseCurrency -> $targetCurrency'),
-                              Text('Diperbarui: $updatedAt'),
-                              const SizedBox(height: 8),
-                              Text(
-                                'Status: $statusText',
-                                style: const TextStyle(fontWeight: FontWeight.w600),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                      const SizedBox(height: 16),
-                      ElevatedButton.icon(
-                        onPressed: _isSyncing ? null : _retrySyncAndReload,
-                        icon: const Icon(Icons.cloud_upload),
-                        label: Text(
-                          _isSyncing ? 'Menyinkronkan...' : 'Coba Sinkron Ulang',
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-                      OutlinedButton(
-                        onPressed: () => Navigator.pop(context),
-                        child: const Text('Kembali'),
-                      ),
-                    ],
-                  ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
     final text = theme.textTheme;
@@ -317,19 +292,36 @@ class _BillDetailScreenState extends State<BillDetailScreen> {
         centerTitle: false,
         title: Text('Rincian Pembayaran',
             style: text.titleMedium?.copyWith(fontSize: 20)),
+        actions: [
+          IconButton(
+            onPressed: _isSyncing ? null : _retrySyncAndReload,
+            tooltip: 'Sinkronkan Ulang',
+            icon: _isSyncing
+                ? const SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Icon(Icons.sync),
+          ),
+        ],
       ),
-      body: detail == null
-          ? const _EmptyDetail()
-          : ListView(
-              padding: const EdgeInsets.fromLTRB(20, 8, 20, 32),
-              children: [
-                _SummaryCard(detail),
-                const SizedBox(height: 20),
-                _buildProgress(detail),
-                const SizedBox(height: 20),
-                _buildReceipt(detail),
-              ],
-            ),
+      body: _isLoading
+          ? const Center(child: CircularProgressIndicator())
+          : detail == null
+              ? const _EmptyDetail()
+              : ListView(
+                  padding: const EdgeInsets.fromLTRB(20, 8, 20, 32),
+                  children: [
+                    _buildSyncStatus(),
+                    const SizedBox(height: 16),
+                    _SummaryCard(detail),
+                    const SizedBox(height: 20),
+                    _buildProgress(detail),
+                    const SizedBox(height: 20),
+                    _buildReceipt(detail),
+                  ],
+                ),
     );
   }
 
@@ -753,7 +745,11 @@ class _StatusPill extends StatelessWidget {
           ),
           const SizedBox(width: 8),
           Text(
-            isPaid ? 'Lunas' : 'Belum Lunas ($paidCount/$total Terbayar)',
+            total == 0
+                ? 'Belum ada anggota'
+                : isPaid
+                    ? 'Lunas'
+                    : 'Belum Lunas ($paidCount/$total Terbayar)',
             style: theme.textTheme.bodySmall,
           ),
         ],
