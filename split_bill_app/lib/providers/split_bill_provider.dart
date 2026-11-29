@@ -72,7 +72,8 @@ class SplitBillProvider extends ChangeNotifier {
 
     try {
       final activeUid = userId ?? _auth.currentUser?.uid;
-      await _syncService.syncPendingBillsToFirestore(userId: activeUid);
+      final synced =
+          await _syncService.syncPendingBillsToFirestore(userId: activeUid);
       if (fromMap != null) {
         final rawList =
             await _syncService.loadBillsWithFallback(userId: activeUid);
@@ -81,7 +82,9 @@ class SplitBillProvider extends ChangeNotifier {
             .toList();
         setBills(parsedBills);
       }
-      _errorMessage = null;
+      _errorMessage = synced
+          ? null
+          : 'Sebagian atau seluruh tagihan tertunda belum tersinkron ke server.';
     } catch (e) {
       _setError('Sinkronisasi ulang tertunda: $e');
     } finally {
@@ -237,7 +240,12 @@ class SplitBillProvider extends ChangeNotifier {
     final updatedParticipants = currentBill.peserta.map((participant) {
       if (participant.id == participantId) {
         participantFound = true;
-        return participant.copyWith(isPaid: isPaid ?? !participant.isPaid);
+        final nextPaid = isPaid ?? !participant.isPaid;
+        return participant.copyWith(
+          isPaid: nextPaid,
+          waktuBayar: nextPaid ? DateTime.now().toIso8601String() : null,
+          clearWaktuBayar: !nextPaid,
+        );
       }
       return participant;
     }).toList();
@@ -318,6 +326,7 @@ class SplitBillProvider extends ChangeNotifier {
   }
 
   /// Pembagian pajak (PPN) & biaya layanan secara proporsional sesuai porsi tagihan
+  /// dengan distribusi tepat sehingga jumlah nominal peserta sama persis dengan grand total.
   List<ParticipantModel> _applyProportionalTaxAndService({
     required double subtotal,
     required Map<String, double> baseAmounts,
@@ -326,22 +335,24 @@ class SplitBillProvider extends ChangeNotifier {
   }) {
     final totalTax = subtotal * (taxPercent / 100);
     final totalService = subtotal * (servicePercent / 100);
-    int index = 0;
+    final grandTotal = subtotal + totalTax + totalService;
 
-    final result = baseAmounts.entries.map((entry) {
-      index++;
-      final ratio = entry.value / subtotal;
-      final taxShare = totalTax * ratio;
-      final serviceShare = totalService * ratio;
-      final finalAmount = entry.value + taxShare + serviceShare;
+    final entries = baseAmounts.entries.toList();
+    final weights = entries.map((e) => e.value).toList();
+    final exactAmounts = BillModel.distributeExact(
+      targetTotal: grandTotal,
+      weights: weights,
+      decimals: 2,
+    );
 
+    final result = List<ParticipantModel>.generate(entries.length, (i) {
       return ParticipantModel(
-        id: 'p_$index',
-        nama: entry.key.trim(),
-        nominal: double.parse(finalAmount.toStringAsFixed(2)),
+        id: 'p_${i + 1}',
+        nama: entries[i].key.trim(),
+        nominal: exactAmounts[i],
         isPaid: false,
       );
-    }).toList();
+    });
 
     notifyListeners();
     return result;

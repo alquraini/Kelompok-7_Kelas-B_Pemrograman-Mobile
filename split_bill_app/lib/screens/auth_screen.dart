@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
 import '../core/constants/app_assets.dart';
 import '../core/theme/app_theme.dart';
 import '../providers/app_routes.dart';
+import '../providers/auth_provider.dart';
 
 class AuthScreen extends StatefulWidget {
   const AuthScreen({super.key});
@@ -20,6 +22,7 @@ class _AuthScreenState extends State<AuthScreen> {
   bool _isLogin = true;
   bool _hidePass = true;
   bool _remember = false;
+  bool _isSubmitting = false;
 
   @override
   void dispose() {
@@ -53,10 +56,39 @@ class _AuthScreenState extends State<AuthScreen> {
     return null;
   }
 
-  void _submit() {
+  Future<void> _submit() async {
+    if (_isSubmitting) return;
     if (!_formKey.currentState!.validate()) return;
-    // TODO(backend): panggil AuthProvider (login atau register).
-    Navigator.pushReplacementNamed(context, AppRoutes.home);
+
+    setState(() => _isSubmitting = true);
+
+    try {
+      final auth = context.read<AuthProvider>();
+      final email = _emailCtrl.text.trim();
+      final password = _passCtrl.text;
+
+      final success = _isLogin
+          ? await auth.login(email: email, password: password)
+          : await auth.register(email: email, password: password);
+
+      if (!mounted) return;
+      if (success) {
+        Navigator.pushReplacementNamed(context, AppRoutes.home);
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(auth.errorMessage ?? 'Autentikasi gagal')),
+        );
+      }
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Terjadi kesalahan autentikasi: $e')),
+      );
+    } finally {
+      if (mounted) {
+        setState(() => _isSubmitting = false);
+      }
+    }
   }
 
   /// Kolom pill dengan ikon kiri, sesuai desain.
@@ -68,8 +100,9 @@ class _AuthScreenState extends State<AuthScreen> {
     final cs = Theme.of(context).colorScheme;
     OutlineInputBorder pill([Color? color]) => OutlineInputBorder(
           borderRadius: BorderRadius.circular(999),
-          borderSide:
-              color == null ? BorderSide.none : BorderSide(color: color, width: 1.5),
+          borderSide: color == null
+              ? BorderSide.none
+              : BorderSide(color: color, width: 1.5),
         );
     return InputDecoration(
       hintText: hint,
@@ -138,6 +171,8 @@ class _AuthScreenState extends State<AuthScreen> {
     final extra = theme.extension<SplitInColors>()!;
     final isDark = theme.brightness == Brightness.dark;
     final muted = cs.onSurface.withValues(alpha: 0.65);
+    final authLoading = context.watch<AuthProvider>().isLoading;
+    final busy = _isSubmitting || authLoading;
 
     return Scaffold(
       backgroundColor: isDark ? cs.surface : const Color(0xFFFAFAFF),
@@ -234,7 +269,8 @@ class _AuthScreenState extends State<AuthScreen> {
                                       : Icons.visibility_outlined,
                                   size: _iconSize,
                                 ),
-                                onPressed: () => setState(() => _hidePass = !_hidePass),
+                                onPressed: () =>
+                                    setState(() => _hidePass = !_hidePass),
                               ),
                             ),
                             validator: _validatePassword,
@@ -248,10 +284,23 @@ class _AuthScreenState extends State<AuthScreen> {
                             const SizedBox(height: 16),
                           ],
                           FilledButton.icon(
-                            onPressed: _submit,
+                            onPressed: busy ? null : _submit,
                             iconAlignment: IconAlignment.end,
+                            icon: busy
+                                ? const SizedBox(
+                                    width: 18,
+                                    height: 18,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                    ),
+                                  )
+                                : const SizedBox.shrink(),
                             label: Text(
-                              _isLogin ? 'Masuk ke Akun' : 'Daftar Akun Baru',
+                              busy
+                                  ? 'Memproses...'
+                                  : (_isLogin
+                                      ? 'Masuk ke Akun'
+                                      : 'Daftar Akun Baru'),
                             ),
                             style: FilledButton.styleFrom(
                               minimumSize: const Size.fromHeight(56),
@@ -269,7 +318,7 @@ class _AuthScreenState extends State<AuthScreen> {
                                 style: text.bodyMedium?.copyWith(color: muted),
                               ),
                               TextButton(
-                                onPressed: _toggleMode,
+                                onPressed: busy ? null : _toggleMode,
                                 style: TextButton.styleFrom(
                                   padding:
                                       const EdgeInsets.symmetric(horizontal: 6),
@@ -278,7 +327,9 @@ class _AuthScreenState extends State<AuthScreen> {
                                       MaterialTapTargetSize.shrinkWrap,
                                 ),
                                 child: Text(
-                                  _isLogin ? 'Daftar Sekarang' : 'Masuk Sekarang',
+                                  _isLogin
+                                      ? 'Daftar Sekarang'
+                                      : 'Masuk Sekarang',
                                   style: text.bodyMedium?.copyWith(
                                     fontWeight: FontWeight.w700,
                                     color: cs.onSurface,
@@ -306,10 +357,9 @@ class _AuthScreenState extends State<AuthScreen> {
 
 /// Label di atas kolom, dengan penanda "Wajib" di kanan.
 class _FieldLabel extends StatelessWidget {
-  const _FieldLabel(this.label, {this.isRequired = true});
+  const _FieldLabel(this.label);
 
   final String label;
-  final bool isRequired;
 
   @override
   Widget build(BuildContext context) {
@@ -324,12 +374,11 @@ class _FieldLabel extends StatelessWidget {
             label,
             style: text.bodySmall?.copyWith(fontWeight: FontWeight.w600),
           ),
-          if (isRequired)
-            Text(
-              'Wajib',
-              style: text.labelSmall
-                  ?.copyWith(color: cs.onSurface.withValues(alpha: 0.6)),
-            ),
+          Text(
+            'Wajib',
+            style: text.labelSmall
+                ?.copyWith(color: cs.onSurface.withValues(alpha: 0.6)),
+          ),
         ],
       ),
     );

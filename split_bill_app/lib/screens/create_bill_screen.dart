@@ -1,8 +1,11 @@
-import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../core/constants/app_assets.dart';
 import '../core/theme/app_theme.dart';
+import '../models/bill_model.dart';
+import '../models/participant_model.dart';
+import '../providers/app_routes.dart';
+import '../services/sync_service.dart';
 
 // Nilai awal dari mockup. Ubah kalau kebijakan tim beda.
 const _defaultTaxPct = 10; // Pajak Resto (PB1)
@@ -120,6 +123,7 @@ class _CreateBillScreenState extends State<CreateBillScreen> {
   int _voucher = 0;
   bool _roundAuto = true;
   int _roundManual = 0;
+  bool _isSaving = false;
 
   @override
   void dispose() {
@@ -217,15 +221,124 @@ class _CreateBillScreenState extends State<CreateBillScreen> {
     setState(() => apply(v));
   }
 
-  void _submit() {
-    // TODO(backend): simpan tagihan (_placeCtrl.text, _when, _items, _tax,
-    // _service, _voucher, _rounding, _grandTotal) ke SplitBillProvider,
-    // lalu buka layar Hasil Split Bill (Screen 07, belum ada route).
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text('Penyimpanan menunggu backend.'),
-      ),
+  List<String> _splitPersonNames(String rawPerson) {
+    final parts = rawPerson
+        .split(RegExp(r'\s*(?:&|,|\bdan\b)\s*', caseSensitive: false))
+        .map((e) => e.trim())
+        .where((e) => e.isNotEmpty)
+        .toList();
+    return parts.isEmpty ? [rawPerson.trim()] : parts;
+  }
+
+  List<ParticipantModel> _buildParticipantsWithExactTotal() {
+    final subtotalByPerson = <String, double>{};
+    final displayNameByKey = <String, String>{};
+
+    for (final item in _items) {
+      final names = _splitPersonNames(item.person);
+      final shares = BillModel.distributeExact(
+        targetTotal: item.total.toDouble(),
+        weights: List<double>.filled(names.length, 1.0),
+        decimals: 0,
+      );
+
+      for (var i = 0; i < names.length; i++) {
+        final displayName = names[i];
+        final key = displayName.toLowerCase();
+        displayNameByKey.putIfAbsent(key, () => displayName);
+        subtotalByPerson[key] = (subtotalByPerson[key] ?? 0.0) + shares[i];
+      }
+    }
+
+    final keys = subtotalByPerson.keys.toList();
+    if (keys.isEmpty) return const [];
+
+    final weights = keys.map((k) => subtotalByPerson[k] ?? 0.0).toList();
+    final exactParticipantTotals = BillModel.distributeExact(
+      targetTotal: _grandTotal.toDouble(),
+      weights: weights,
+      decimals: 0,
     );
+
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    return List<ParticipantModel>.generate(keys.length, (index) {
+      final key = keys[index];
+      return ParticipantModel(
+        id: '${nowMs}_p$index',
+        nama: displayNameByKey[key] ?? key,
+        nominal: exactParticipantTotals[index],
+        isPaid: false,
+      );
+    });
+  }
+
+  Future<void> _submit() async {
+    if (_isSaving) return;
+    final place = _placeCtrl.text.trim();
+    if (place.isEmpty || _items.isEmpty) return;
+
+    setState(() => _isSaving = true);
+
+    try {
+      final billId = DateTime.now().millisecondsSinceEpoch.toString();
+      final effectiveTaxPct = _subtotal > 0
+          ? (_tax / _subtotal) * 100
+          : _pct(_taxPctCtrl).toDouble();
+      final effectiveSvcPct = _subtotal > 0
+          ? (_service / _subtotal) * 100
+          : _pct(_svcPctCtrl).toDouble();
+
+      final itemsJson = _items
+          .map(
+            (item) => <String, dynamic>{
+              'person': item.person.trim(),
+              'name': item.name.trim(),
+              'qty': item.qty,
+              'price': item.price,
+              'total': item.total,
+            },
+          )
+          .toList();
+
+      final participants = _buildParticipantsWithExactTotal();
+
+      final bill = BillModel(
+        id: billId,
+        judul: place,
+        tanggal: _when,
+        total: _grandTotal.toDouble(),
+        persentasePajak: effectiveTaxPct,
+        persentaseLayanan: effectiveSvcPct,
+        voucher: _voucher.toDouble(),
+        pembulatanKasir: _rounding.toDouble(),
+        items: itemsJson,
+        peserta: participants,
+        isLunas: false,
+        userId: '', // Diisi & divalidasi oleh SyncService.saveBillLocalFirst
+      );
+
+      await SyncService().saveBillLocalFirst(bill.toJson());
+
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Tagihan berhasil disimpan')),
+      );
+
+      if (Navigator.canPop(context)) {
+        Navigator.pop(context, billId);
+      } else {
+        Navigator.pushReplacementNamed(context, AppRoutes.home);
+      }
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Gagal menyimpan tagihan: $e')),
+      );
+    } finally {
+      if (mounted) {
+        setState(() => _isSaving = false);
+      }
+    }
   }
 
   // ---- Tampilan ----
@@ -268,10 +381,18 @@ class _CreateBillScreenState extends State<CreateBillScreen> {
         child: SafeArea(
           top: false,
           child: FilledButton.icon(
-            onPressed: canSave ? _submit : null,
+            onPressed: (canSave && !_isSaving) ? _submit : null,
             iconAlignment: IconAlignment.end,
-            icon: const Icon(Icons.arrow_forward, size: 20),
-            label: const Text('Simpan & Lanjut Bagi Tagihan'),
+            icon: _isSaving
+                ? const SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Icon(Icons.arrow_forward, size: 20),
+            label: Text(
+              _isSaving ? 'Menyimpan...' : 'Simpan & Lanjut Bagi Tagihan',
+            ),
             style: FilledButton.styleFrom(
               minimumSize: const Size.fromHeight(56),
             ),
@@ -326,11 +447,12 @@ class _CreateBillScreenState extends State<CreateBillScreen> {
                                 ),
                               ),
                               const SizedBox(width: 6),
-                              Icon(Icons.edit_calendar_outlined, size: 16, color: muted),
-                            ]
-                          )
-                        )
-                      )
+                              Icon(Icons.edit_calendar_outlined,
+                                  size: 16, color: muted),
+                            ],
+                          ),
+                        ),
+                      ),
                     ],
                   ),
                 ),
@@ -1012,10 +1134,9 @@ class _AmountDialogState extends State<_AmountDialog> {
 // ---------------------------------------------------------------------------
 
 class _RowDraft {
-  _RowDraft({String name = '', int qty = 1, int price = 0})
+  _RowDraft({String name = '', this.qty = 1, int price = 0})
       : name = TextEditingController(text: name),
-        price = TextEditingController(text: price == 0 ? '' : '$price'),
-        qty = qty;
+        price = TextEditingController(text: price == 0 ? '' : '$price');
 
   final TextEditingController name;
   final TextEditingController price;

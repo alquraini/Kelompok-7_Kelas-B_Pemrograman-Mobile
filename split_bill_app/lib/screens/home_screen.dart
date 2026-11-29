@@ -37,6 +37,25 @@ String _rp(int v) {
   return 'Rp $s';
 }
 
+String _formatShortDate(DateTime dt) {
+  const months = [
+    'Jan',
+    'Feb',
+    'Mar',
+    'Apr',
+    'Mei',
+    'Jun',
+    'Jul',
+    'Agu',
+    'Sep',
+    'Okt',
+    'Nov',
+    'Des',
+  ];
+  final m = (dt.month >= 1 && dt.month <= 12) ? months[dt.month - 1] : '';
+  return '${dt.day} $m ${dt.year}';
+}
+
 String _greeting() {
   final h = DateTime.now().hour;
   if (h < 11) return 'Selamat pagi';
@@ -77,8 +96,8 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   String? _displayName(AuthProvider auth) {
-    final display = auth.user?.displayName?.trim();
-    if (display != null && display.isNotEmpty) return display;
+    final name = auth.userName?.trim();
+    if (name != null && name.isNotEmpty) return name;
     final email = auth.userEmail?.trim();
     if (email != null && email.contains('@')) {
       return email.split('@').first;
@@ -88,13 +107,15 @@ class _HomeScreenState extends State<HomeScreen> {
 
   List<_Bill> _mapBills(List<BillModel> models) {
     return models.map((m) {
+      final paidCount = m.peserta.where((p) => p.isPaid).length;
+      final memberCount = m.peserta.length;
       return _Bill(
         id: m.id,
-        place: m.judul.isNotEmpty ? m.judul : 'Tagihan',
+        place: m.judul.trim().isNotEmpty ? m.judul.trim() : 'Tagihan',
         total: m.total.round(),
-        date: '${m.tanggal.day}/${m.tanggal.month}/${m.tanggal.year}',
-        paidCount: m.peserta.where((p) => p.isPaid).length,
-        memberCount: m.peserta.length,
+        date: _formatShortDate(m.tanggal),
+        paidCount: paidCount,
+        memberCount: memberCount,
       );
     }).toList();
   }
@@ -124,7 +145,9 @@ class _HomeScreenState extends State<HomeScreen> {
 
     return Scaffold(
       backgroundColor: isDark ? cs.surface : const Color(0xFFFAFAFF),
-      bottomNavigationBar: const _BottomNav(),
+      bottomNavigationBar: _BottomNav(
+        onHistory: () => setState(() => _filter = _Filter.lunas),
+      ),
       body: SafeArea(
         child: RefreshIndicator(
           onRefresh: _refreshBills,
@@ -138,8 +161,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   IconButton(
                     icon: const Icon(Icons.refresh),
                     tooltip: 'Muat ulang tagihan',
-                    onPressed:
-                        billProvider.isLoading ? null : _refreshBills,
+                    onPressed: billProvider.isLoading ? null : _refreshBills,
                   ),
                 ],
               ),
@@ -158,10 +180,14 @@ class _HomeScreenState extends State<HomeScreen> {
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Text('Riwayat Split Bill',
-                      style: text.titleMedium?.copyWith(fontSize: 20)),
-                  Text('${shown.length} Tagihan',
-                      style: text.bodySmall?.copyWith(color: muted)),
+                  Text(
+                    'Riwayat Split Bill',
+                    style: text.titleMedium?.copyWith(fontSize: 20),
+                  ),
+                  Text(
+                    '${shown.length} Tagihan',
+                    style: text.bodySmall?.copyWith(color: muted),
+                  ),
                 ],
               ),
               const SizedBox(height: 14),
@@ -318,8 +344,10 @@ class _HeroCard extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text('Input Split Bill',
-                        style: text.titleMedium?.copyWith(fontSize: 20)),
+                    Text(
+                      'Input Split Bill',
+                      style: text.titleMedium?.copyWith(fontSize: 20),
+                    ),
                     const SizedBox(height: 2),
                     Text(
                       'Catat rincian pesanan',
@@ -434,17 +462,24 @@ class _BillCard extends StatelessWidget {
                       color: cs.primary,
                       shape: BoxShape.circle,
                     ),
-                    child: Icon(Icons.north_east,
-                        size: 22, color: cs.onPrimary),
+                    child: Icon(
+                      Icons.north_east,
+                      size: 22,
+                      color: cs.onPrimary,
+                    ),
                   ),
                 ],
               ),
               const SizedBox(height: 16),
-              Text(bill.place,
-                  style: text.titleMedium?.copyWith(fontSize: 20)),
+              Text(
+                bill.place,
+                style: text.titleMedium?.copyWith(fontSize: 20),
+              ),
               const SizedBox(height: 4),
-              Text(_rp(bill.total),
-                  style: text.headlineMedium?.copyWith(fontSize: 26)),
+              Text(
+                _rp(bill.total),
+                style: text.headlineMedium?.copyWith(fontSize: 26),
+              ),
               const SizedBox(height: 20),
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -572,9 +607,11 @@ class _EmptyState extends StatelessWidget {
             height: 96,
           ),
           const SizedBox(height: 20),
-          Text(title,
-              textAlign: TextAlign.center,
-              style: text.titleMedium?.copyWith(fontSize: 20)),
+          Text(
+            title,
+            textAlign: TextAlign.center,
+            style: text.titleMedium?.copyWith(fontSize: 20),
+          ),
           const SizedBox(height: 8),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16),
@@ -592,7 +629,9 @@ class _EmptyState extends StatelessWidget {
 
 /// Bottom nav: Beranda, Riwayat, Profil.
 class _BottomNav extends StatelessWidget {
-  const _BottomNav();
+  const _BottomNav({required this.onHistory});
+
+  final VoidCallback onHistory;
 
   @override
   Widget build(BuildContext context) {
@@ -625,9 +664,7 @@ class _BottomNav extends StatelessWidget {
               _NavItem(
                 icon: Icons.receipt_long_outlined,
                 label: 'Riwayat',
-                onTap: () {
-                  // TODO: buka layar Riwayat (belum ada route).
-                },
+                onTap: onHistory,
               ),
               _NavItem(
                 icon: Icons.account_circle_outlined,

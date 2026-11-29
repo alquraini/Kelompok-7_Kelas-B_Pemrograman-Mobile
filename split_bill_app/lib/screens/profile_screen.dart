@@ -1,34 +1,37 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:provider/provider.dart';
 import '../core/constants/app_assets.dart';
 import '../core/theme/app_theme.dart';
 import '../providers/app_routes.dart';
-import 'package:provider/provider.dart';
 import '../providers/auth_provider.dart';
 import '../services/preferences_service.dart';
 
 /// Satu metode pembayaran (e-wallet atau rekening bank).
-
 class _Account {
   const _Account({
+    this.id = '',
     required this.type,
     required this.number,
     required this.owner,
     this.isDefault = false,
   });
 
+  final String id;
   final String type; // contoh: OVO, DANA, BCA
   final String number;
   final String owner;
   final bool isDefault;
 
   _Account copyWith({
+    String? id,
     String? type,
     String? number,
     String? owner,
     bool? isDefault,
   }) =>
       _Account(
+        id: id ?? this.id,
         type: type ?? this.type,
         number: number ?? this.number,
         owner: owner ?? this.owner,
@@ -39,8 +42,17 @@ class _Account {
 bool _isBank(String name) {
   final n = name.toLowerCase();
   const banks = [
-    'bca', 'bri', 'bni', 'mandiri', 'bsi', 'cimb',
-    'permata', 'btn', 'danamon', 'ocbc', 'jago',
+    'bca',
+    'bri',
+    'bni',
+    'mandiri',
+    'bsi',
+    'cimb',
+    'permata',
+    'btn',
+    'danamon',
+    'ocbc',
+    'jago',
   ];
   return n.contains('bank') || banks.any((b) => n.contains(b));
 }
@@ -74,15 +86,23 @@ class ProfileScreen extends StatefulWidget {
 }
 
 class _ProfileScreenState extends State<ProfileScreen> {
-  final List<_Account> _accounts = [];
-  int? _editing; // indeks kartu yang form editnya terbuka
+  int? _editing;
   static const List<String> _currencies = ['USD', 'SGD', 'EUR', 'JPY'];
   String _selectedCurrency = 'USD';
+
+  final _editType = TextEditingController();
+  final _editNumber = TextEditingController();
+  final _editOwner = TextEditingController();
+  bool _editDefault = false;
 
   @override
   void initState() {
     super.initState();
     _loadCurrency();
+    Future.microtask(() {
+      if (!mounted) return;
+      context.read<AuthProvider>().loadPaymentAccounts();
+    });
   }
 
   Future<void> _loadCurrency() async {
@@ -99,16 +119,20 @@ class _ProfileScreenState extends State<ProfileScreen> {
     await PreferencesService.instance.setBaseCurrency(value);
   }
 
-  final _editType = TextEditingController();
-  final _editNumber = TextEditingController();
-  final _editOwner = TextEditingController();
-  bool _editDefault = false;
+  List<_Account> _mapAccounts(AuthProvider auth) {
+    return auth.paymentAccounts
+        .map(
+          (map) => _Account(
+            id: (map['id'] ?? '').toString(),
+            type: (map['label'] ?? '').toString(),
+            number: (map['nomorAkun'] ?? '').toString(),
+            owner: (map['atasNama'] ?? '').toString(),
+            isDefault: map['isDefault'] == true,
+          ),
+        )
+        .toList();
+  }
 
-  // TODO(backend): ambil dari AuthProvider.
-  String? get _name => null;
-  String? get _phone => null;
-
-  // TODO(backend): foto QRIS pribadi (butuh image_picker + penyimpanan).
   ImageProvider? get _qrImage => null;
 
   @override
@@ -123,22 +147,53 @@ class _ProfileScreenState extends State<ProfileScreen> {
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
   }
 
+  Future<void> _openEditProfileDialog(AuthProvider auth) async {
+    final result = await showDialog(
+      context: context,
+      builder: (_) => _EditProfileDialog(
+        initialName: auth.userName ?? '',
+        initialPhone: auth.phoneNumber ?? '',
+      ),
+    );
+    if (result == null || !mounted) return;
+
+    final ok = await auth.updateProfile(
+      nama: result['nama'] ?? '',
+      nomorHp: result['nomorHp'] ?? '',
+    );
+    if (!mounted) return;
+    _toast(
+      ok
+          ? 'Profil berhasil diperbarui'
+          : (auth.errorMessage ?? 'Gagal memperbarui profil'),
+    );
+  }
+
   // ---- Aksi rekening ----
-  Future<void> _addAccount() async {
+  Future<void> _addAccount(AuthProvider auth) async {
     final result = await showDialog<_Account>(
       context: context,
       builder: (_) => const _AddAccountDialog(),
     );
     if (result == null || !mounted) return;
-    setState(() {
-      // Rekening pertama otomatis jadi default.
-      _accounts.add(result.copyWith(isDefault: _accounts.isEmpty));
-      _editing = null;
-    });
+
+    final ok = await auth.addPaymentAccount(
+      label: result.type,
+      nomorAkun: result.number,
+      atasNama: result.owner,
+      isDefault: auth.paymentAccounts.isEmpty,
+    );
+    if (!mounted) return;
+    if (ok) {
+      setState(() => _editing = null);
+      _toast('Rekening / e-wallet ditambahkan');
+    } else {
+      _toast(auth.errorMessage ?? 'Gagal menambahkan rekening');
+    }
   }
 
-  void _startEdit(int i) {
-    final a = _accounts[i];
+  void _startEdit(int i, List<_Account> accounts) {
+    final a = accounts[i];
     setState(() {
       _editing = i;
       _editType.text = a.type;
@@ -155,38 +210,38 @@ class _ProfileScreenState extends State<ProfileScreen> {
       _editNumber.text.trim().isNotEmpty &&
       _editOwner.text.trim().isNotEmpty;
 
-  void _saveEdit() {
+  Future<void> _saveEdit(AuthProvider auth, List<_Account> accounts) async {
     final i = _editing;
-    if (i == null || !_editValid) return;
-    setState(() {
-      for (var k = 0; k < _accounts.length; k++) {
-        if (_editDefault && k != i) {
-          _accounts[k] = _accounts[k].copyWith(isDefault: false);
-        }
-      }
-      _accounts[i] = _accounts[i].copyWith(
-        type: _editType.text.trim(),
-        number: _editNumber.text.trim(),
-        owner: _editOwner.text.trim(),
-        isDefault: _editDefault,
-      );
-      _ensureDefault();
-      _editing = null;
-    });
+    if (i == null || !_editValid || i >= accounts.length) return;
+
+    final target = accounts[i];
+    final ok = await auth.updatePaymentAccount(
+      id: target.id,
+      label: _editType.text.trim(),
+      nomorAkun: _editNumber.text.trim(),
+      atasNama: _editOwner.text.trim(),
+      isDefault: _editDefault,
+    );
+
+    if (!mounted) return;
+    if (ok) {
+      setState(() => _editing = null);
+      _toast('Perubahan rekening disimpan');
+    } else {
+      _toast(auth.errorMessage ?? 'Gagal menyimpan perubahan rekening');
+    }
   }
 
-  void _removeAccount(int i) {
-    setState(() {
-      _accounts.removeAt(i);
-      _ensureDefault();
-      _editing = null;
-    });
-  }
-
-  /// Pastikan selalu ada satu default selama daftar tidak kosong.
-  void _ensureDefault() {
-    if (_accounts.isNotEmpty && !_accounts.any((a) => a.isDefault)) {
-      _accounts[0] = _accounts[0].copyWith(isDefault: true);
+  Future<void> _removeAccount(AuthProvider auth, List<_Account> accounts, int i) async {
+    if (i < 0 || i >= accounts.length) return;
+    final target = accounts[i];
+    final ok = await auth.deletePaymentAccount(target.id);
+    if (!mounted) return;
+    if (ok) {
+      setState(() => _editing = null);
+      _toast('Rekening dihapus');
+    } else {
+      _toast(auth.errorMessage ?? 'Gagal menghapus rekening');
     }
   }
 
@@ -233,13 +288,14 @@ class _ProfileScreenState extends State<ProfileScreen> {
     final isDark = theme.brightness == Brightness.dark;
     final muted = cs.onSurface.withValues(alpha: 0.65);
 
+    final auth = context.watch<AuthProvider>();
+    final accounts = _mapAccounts(auth);
+
     return Scaffold(
       backgroundColor: isDark ? cs.surface : const Color(0xFFFAFAFF),
       bottomNavigationBar: _BottomNav(
         onHome: () => Navigator.maybePop(context),
-        onHistory: () {
-          // TODO: buka layar Riwayat (belum ada route).
-        },
+        onHistory: () => Navigator.maybePop(context),
       ),
       body: SafeArea(
         child: ListView(
@@ -247,7 +303,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
           children: [
             Text('Profil & Pembayaran', style: text.headlineSmall),
             const SizedBox(height: 20),
-            _buildProfileCard(),
+            _buildProfileCard(auth),
             const SizedBox(height: 20),
             _buildQrisCard(),
             const SizedBox(height: 20),
@@ -256,22 +312,26 @@ class _ProfileScreenState extends State<ProfileScreen> {
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                Text('E-Wallet & Rekening Bank',
-                    style: text.titleMedium?.copyWith(fontSize: 20)),
-                Text('${_accounts.length} Terhubung',
-                    style: text.bodySmall?.copyWith(color: muted)),
+                Text(
+                  'E-Wallet & Rekening Bank',
+                  style: text.titleMedium?.copyWith(fontSize: 20),
+                ),
+                Text(
+                  '${accounts.length} Terhubung',
+                  style: text.bodySmall?.copyWith(color: muted),
+                ),
               ],
             ),
             const SizedBox(height: 14),
-            if (_accounts.isEmpty)
-              _EmptyAccounts(onAdd: _addAccount)
+            if (accounts.isEmpty)
+              _EmptyAccounts(onAdd: () => _addAccount(auth))
             else ...[
-              for (var i = 0; i < _accounts.length; i++)
+              for (var i = 0; i < accounts.length; i++)
                 Padding(
                   padding: const EdgeInsets.only(bottom: 12),
-                  child: _buildAccountCard(i),
+                  child: _buildAccountCard(auth, accounts, i),
                 ),
-              _AddButton(onTap: _addAccount),
+              _AddButton(onTap: () => _addAccount(auth)),
             ],
             const SizedBox(height: 28),
             _LogoutButton(onTap: _logout),
@@ -281,13 +341,20 @@ class _ProfileScreenState extends State<ProfileScreen> {
     );
   }
 
-  Widget _buildProfileCard() {
+  Widget _buildProfileCard(AuthProvider auth) {
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
     final text = theme.textTheme;
     final extra = theme.extension<SplitInColors>()!;
     final muted = cs.onSurface.withValues(alpha: 0.65);
-    final email = context.watch<AuthProvider>().userEmail;
+
+    final name = auth.userName;
+    final phone = auth.phoneNumber;
+    final email = auth.userEmail;
+    final subtitleParts = <String>[
+      if (phone != null && phone.trim().isNotEmpty) phone.trim(),
+      if (email != null && email.trim().isNotEmpty) email.trim(),
+    ];
 
     return _CardShell(
       padding: 20,
@@ -295,15 +362,17 @@ class _ProfileScreenState extends State<ProfileScreen> {
       child: Row(
         children: [
           GestureDetector(
-            onTap: () => _toast('Unggah foto menunggu backend.'),
+            onTap: () => _toast('Fitur unggah foto profil segera hadir.'),
             child: Stack(
               children: [
-                // TODO(backend): tampilkan foto profil pengguna.
                 CircleAvatar(
                   radius: 38,
                   backgroundColor: extra.inputFill,
-                  child: Icon(Icons.person_outline,
-                      size: 36, color: cs.onSurface),
+                  child: Icon(
+                    Icons.person_outline,
+                    size: 36,
+                    color: cs.onSurface,
+                  ),
                 ),
                 Positioned(
                   right: 0,
@@ -316,8 +385,11 @@ class _ProfileScreenState extends State<ProfileScreen> {
                       shape: BoxShape.circle,
                       border: Border.all(color: cs.surface, width: 2),
                     ),
-                    child: Icon(Icons.camera_alt,
-                        size: 12, color: cs.onSecondary),
+                    child: Icon(
+                      Icons.camera_alt,
+                      size: 12,
+                      color: cs.onSecondary,
+                    ),
                   ),
                 ),
               ],
@@ -329,13 +401,18 @@ class _ProfileScreenState extends State<ProfileScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  _name ?? 'Nama belum diisi',
+                  name != null && name.trim().isNotEmpty
+                      ? name.trim()
+                      : 'Nama belum diisi',
                   overflow: TextOverflow.ellipsis,
                   style: text.titleMedium?.copyWith(fontSize: 20),
                 ),
                 const SizedBox(height: 2),
                 Text(
-                  _phone ?? email ?? 'Nomor HP belum diisi',
+                  subtitleParts.isNotEmpty
+                      ? subtitleParts.join(' • ')
+                      : 'Nomor HP belum diisi',
+                  overflow: TextOverflow.ellipsis,
                   style: text.bodySmall?.copyWith(color: muted),
                 ),
               ],
@@ -345,10 +422,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
           _RoundButton(
             icon: Icons.edit_outlined,
             size: 48,
-            onTap: () {
-              // TODO(backend): buka form ubah profil.
-              _toast('Ubah profil menunggu backend.');
-            },
+            onTap: () => _openEditProfileDialog(auth),
           ),
         ],
       ),
@@ -387,8 +461,10 @@ class _ProfileScreenState extends State<ProfileScreen> {
               ),
               const SizedBox(width: 12),
               Expanded(
-                child: Text('QRIS Instan Split Bill',
-                    style: text.titleMedium?.copyWith(fontSize: 20)),
+                child: Text(
+                  'QRIS Instan Split Bill',
+                  style: text.titleMedium?.copyWith(fontSize: 20),
+                ),
               ),
             ],
           ),
@@ -414,8 +490,11 @@ class _ProfileScreenState extends State<ProfileScreen> {
                             : DecorationImage(image: image, fit: BoxFit.contain),
                       ),
                       child: image == null
-                          ? Icon(Icons.qr_code_2,
-                              size: 96, color: muted.withValues(alpha: 0.5))
+                          ? Icon(
+                              Icons.qr_code_2,
+                              size: 96,
+                              color: muted.withValues(alpha: 0.5),
+                            )
                           : null,
                     ),
                     if (image != null)
@@ -455,8 +534,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 const SizedBox(height: 16),
                 FilledButton.icon(
                   onPressed: () {
-                    // TODO(backend): pilih gambar (image_picker) lalu unggah.
-                    _toast('Unggah foto QR menunggu backend.');
+                    _toast(
+                      'Unggah QRIS memerlukan paket image_picker & Firebase Storage.',
+                    );
                   },
                   icon: const Icon(Icons.camera_alt_outlined, size: 20),
                   label: const Text('Unggah / Ganti Foto QR'),
@@ -502,10 +582,14 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text('Mata Uang Dasar',
-                        style: text.titleMedium?.copyWith(fontSize: 18)),
-                    Text('Mata uang acuan aplikasi',
-                        style: text.bodySmall?.copyWith(color: muted)),
+                    Text(
+                      'Mata Uang Dasar',
+                      style: text.titleMedium?.copyWith(fontSize: 18),
+                    ),
+                    Text(
+                      'Mata uang acuan aplikasi',
+                      style: text.bodySmall?.copyWith(color: muted),
+                    ),
                   ],
                 ),
               ),
@@ -536,13 +620,17 @@ class _ProfileScreenState extends State<ProfileScreen> {
     );
   }
 
-  Widget _buildAccountCard(int i) {
+  Widget _buildAccountCard(
+    AuthProvider auth,
+    List<_Account> accounts,
+    int i,
+  ) {
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
     final text = theme.textTheme;
     final extra = theme.extension<SplitInColors>()!;
     final muted = cs.onSurface.withValues(alpha: 0.65);
-    final a = _accounts[i];
+    final a = accounts[i];
     final editing = _editing == i;
     final tints = [extra.beige, extra.sky, extra.mint];
 
@@ -597,10 +685,14 @@ class _ProfileScreenState extends State<ProfileScreen> {
                         ],
                       ],
                     ),
-                    Text(a.number,
-                        style: text.bodyMedium?.copyWith(fontSize: 17)),
-                    Text('a.n. ${a.owner}',
-                        style: text.bodySmall?.copyWith(color: muted)),
+                    Text(
+                      a.number,
+                      style: text.bodyMedium?.copyWith(fontSize: 17),
+                    ),
+                    Text(
+                      'a.n. ${a.owner}',
+                      style: text.bodySmall?.copyWith(color: muted),
+                    ),
                   ],
                 ),
               ),
@@ -616,7 +708,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 icon: Icons.edit_outlined,
                 tooltip: 'Ubah',
                 dark: editing,
-                onTap: () => editing ? _cancelEdit() : _startEdit(i),
+                onTap: () =>
+                    editing ? _cancelEdit() : _startEdit(i, accounts),
               ),
             ],
           ),
@@ -668,11 +761,15 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text('Jadikan pembayaran default',
-                            style: text.bodySmall
-                                ?.copyWith(fontWeight: FontWeight.w600)),
-                        Text('Metode otomatis saat buat split bill baru',
-                            style: text.labelSmall?.copyWith(color: muted)),
+                        Text(
+                          'Jadikan pembayaran default',
+                          style: text.bodySmall
+                              ?.copyWith(fontWeight: FontWeight.w600),
+                        ),
+                        Text(
+                          'Metode otomatis saat buat split bill baru',
+                          style: text.labelSmall?.copyWith(color: muted),
+                        ),
                       ],
                     ),
                   ),
@@ -687,16 +784,19 @@ class _ProfileScreenState extends State<ProfileScreen> {
             Row(
               children: [
                 TextButton(
-                  onPressed: () => _removeAccount(i),
+                  onPressed: () => _removeAccount(auth, accounts, i),
                   style: TextButton.styleFrom(foregroundColor: cs.error),
                   child: const Text('Hapus'),
                 ),
                 const Spacer(),
                 TextButton(
-                    onPressed: _cancelEdit, child: const Text('Batal')),
+                  onPressed: _cancelEdit,
+                  child: const Text('Batal'),
+                ),
                 const SizedBox(width: 4),
                 FilledButton.icon(
-                  onPressed: _editValid ? _saveEdit : null,
+                  onPressed:
+                      _editValid ? () => _saveEdit(auth, accounts) : null,
                   icon: const Icon(Icons.check, size: 18),
                   label: const Text('Simpan'),
                   style: FilledButton.styleFrom(
@@ -708,6 +808,126 @@ class _ProfileScreenState extends State<ProfileScreen> {
             ),
           ],
         ],
+      ),
+    );
+  }
+}
+
+// ------------------------
+// Modal Ubah Profil
+// ------------------------
+
+class _EditProfileDialog extends StatefulWidget {
+  const _EditProfileDialog({
+    required this.initialName,
+    required this.initialPhone,
+  });
+
+  final String initialName;
+  final String initialPhone;
+
+  @override
+  State<_EditProfileDialog> createState() => _EditProfileDialogState();
+}
+
+class _EditProfileDialogState extends State<_EditProfileDialog> {
+  late final TextEditingController _nameCtrl;
+  late final TextEditingController _phoneCtrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _nameCtrl = TextEditingController(text: widget.initialName);
+    _phoneCtrl = TextEditingController(text: widget.initialPhone);
+  }
+
+  @override
+  void dispose() {
+    _nameCtrl.dispose();
+    _phoneCtrl.dispose();
+    super.dispose();
+  }
+
+  bool get _valid => _nameCtrl.text.trim().isNotEmpty;
+
+  void _submit() {
+    if (!_valid) return;
+    Navigator.pop(context, {
+      'nama': _nameCtrl.text.trim(),
+      'nomorHp': _phoneCtrl.text.trim(),
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final text = theme.textTheme;
+    final extra = theme.extension<SplitInColors>()!;
+    final isDark = theme.brightness == Brightness.dark;
+    final label = text.bodySmall?.copyWith(fontWeight: FontWeight.w600);
+
+    return Dialog(
+      backgroundColor: isDark ? const Color(0xFF1E232C) : Colors.white,
+      insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(32)),
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    'Ubah Profil',
+                    style: text.titleMedium?.copyWith(fontSize: 22),
+                  ),
+                ),
+                _RoundButton(
+                  icon: Icons.close,
+                  size: 40,
+                  onTap: () => Navigator.pop(context),
+                ),
+              ],
+            ),
+            const SizedBox(height: 20),
+            Text('Nama Pengguna / Lengkap', style: label),
+            const SizedBox(height: 8),
+            TextField(
+              controller: _nameCtrl,
+              textCapitalization: TextCapitalization.words,
+              onChanged: (_) => setState(() {}),
+              decoration: _fieldDec(
+                fill: extra.inputFill,
+                hint: 'cth. Raka Aditya',
+                icon: Icons.person_outline,
+              ),
+            ),
+            const SizedBox(height: 16),
+            Text('Nomor HP', style: label),
+            const SizedBox(height: 8),
+            TextField(
+              controller: _phoneCtrl,
+              keyboardType: TextInputType.phone,
+              inputFormatters: [
+                FilteringTextInputFormatter.allow(RegExp(r'[0-9+\- ]')),
+              ],
+              onSubmitted: (_) => _submit(),
+              decoration: _fieldDec(
+                fill: extra.inputFill,
+                hint: 'cth. 081234567890',
+                icon: Icons.phone_outlined,
+              ),
+            ),
+            const SizedBox(height: 20),
+            FilledButton.icon(
+              onPressed: _valid ? _submit : null,
+              icon: const Icon(Icons.check, size: 18),
+              label: const Text('Simpan Profil'),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -820,9 +1040,11 @@ class _LabeledField extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(label,
-            style: theme.textTheme.labelSmall
-                ?.copyWith(color: muted, letterSpacing: 0.6)),
+        Text(
+          label,
+          style: theme.textTheme.labelSmall
+              ?.copyWith(color: muted, letterSpacing: 0.6),
+        ),
         const SizedBox(height: 6),
         TextField(
           controller: controller,
@@ -952,7 +1174,7 @@ class _LogoutButton extends StatelessWidget {
 }
 
 // ---------------------------------
-// Modal "Tambah E-Wallet / Bank" 
+// Modal "Tambah E-Wallet / Bank"
 // ---------------------------------
 
 class _AddAccountDialog extends StatefulWidget {
@@ -1014,8 +1236,10 @@ class _AddAccountDialogState extends State<_AddAccountDialog> {
             Row(
               children: [
                 Expanded(
-                  child: Text('Tambah E-Wallet / Bank',
-                      style: text.titleMedium?.copyWith(fontSize: 22)),
+                  child: Text(
+                    'Tambah E-Wallet / Bank',
+                    style: text.titleMedium?.copyWith(fontSize: 22),
+                  ),
                 ),
                 _RoundButton(
                   icon: Icons.close,
@@ -1077,8 +1301,11 @@ class _AddAccountDialogState extends State<_AddAccountDialog> {
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Icon(Icons.verified_user_outlined,
-                      size: 18, color: cs.secondary),
+                  Icon(
+                    Icons.verified_user_outlined,
+                    size: 18,
+                    color: cs.secondary,
+                  ),
                   const SizedBox(width: 10),
                   Expanded(
                     child: Text(
@@ -1108,7 +1335,7 @@ class _AddAccountDialogState extends State<_AddAccountDialog> {
 }
 
 // --------------
-// Bottom nav 
+// Bottom nav
 // --------------
 
 class _BottomNav extends StatelessWidget {

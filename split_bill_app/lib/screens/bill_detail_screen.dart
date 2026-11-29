@@ -1,12 +1,11 @@
-import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
-import '../services/local_db_service.dart';
-import '../services/sync_service.dart';
 import '../core/constants/app_assets.dart';
 import '../core/theme/app_theme.dart';
 import '../models/bill_model.dart';
 import '../providers/auth_provider.dart';
+import '../services/local_db_service.dart';
+import '../services/sync_service.dart';
 
 String _rp(int v) {
   final s = v
@@ -24,7 +23,8 @@ String _zone(DateTime d) {
     case 9:
       return 'WIT';
     default:
-      return 'UTC${d.timeZoneOffset.inHours >= 0 ? '+' : ''}${d.timeZoneOffset.inHours}';
+      final h = d.timeZoneOffset.inHours;
+      return 'UTC${h >= 0 ? '+' : ''}$h';
   }
 }
 
@@ -32,17 +32,45 @@ String _two(int n) => n.toString().padLeft(2, '0');
 
 String _dateLabel(DateTime raw) {
   final d = raw.toLocal();
-  const days = ['Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu', 'Minggu'];
-  const months = [
-    'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni',
-    'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember',
+  const days = [
+    'Senin',
+    'Selasa',
+    'Rabu',
+    'Kamis',
+    'Jumat',
+    'Sabtu',
+    'Minggu',
   ];
-  return '${days[d.weekday - 1]}, ${d.day} ${months[d.month - 1]} ${d.year}'
-      ' • ${_two(d.hour)}:${_two(d.minute)} ${_zone(d)}';
+  const months = [
+    'Januari',
+    'Februari',
+    'Maret',
+    'April',
+    'Mei',
+    'Juni',
+    'Juli',
+    'Agustus',
+    'September',
+    'Oktober',
+    'November',
+    'Desember',
+  ];
+  final dayName = (d.weekday >= 1 && d.weekday <= 7) ? days[d.weekday - 1] : '';
+  final monthName = (d.month >= 1 && d.month <= 12) ? months[d.month - 1] : '';
+  return '$dayName, ${d.day} $monthName ${d.year} • ${_two(d.hour)}:${_two(d.minute)} ${_zone(d)}';
+}
+
+String _formatPaidTime(String? rawIso) {
+  if (rawIso == null || rawIso.trim().isEmpty) return '';
+  final dt = DateTime.tryParse(rawIso.trim())?.toLocal();
+  if (dt == null) return rawIso.trim();
+  return '${_two(dt.hour)}:${_two(dt.minute)} ${_zone(dt)}';
 }
 
 /// Nama pengguna yang sedang login (aturan sama dengan sapaan di Beranda).
 String? _myName(AuthProvider auth) {
+  final customOrUser = auth.userName?.trim();
+  if (customOrUser != null && customOrUser.isNotEmpty) return customOrUser;
   final display = auth.user?.displayName?.trim();
   if (display != null && display.isNotEmpty) return display;
   final email = auth.userEmail?.trim();
@@ -57,22 +85,35 @@ enum _PayMethod {
 
   const _PayMethod(this.label);
   final String label;
+
+  static _PayMethod fromLabel(String? raw) {
+    final lower = (raw ?? '').trim().toLowerCase();
+    if (lower == 'qris') return _PayMethod.qris;
+    if (lower == 'transfer' || lower == 'bank' || lower == 'e-wallet') {
+      return _PayMethod.transfer;
+    }
+    return _PayMethod.cash;
+  }
 }
 
 /// Satu anggota patungan (bentuk tampilan).
 class _Member {
   const _Member({
+    required this.id,
     required this.name,
     required this.amount,
     required this.isPaid,
+    required this.methodLabel,
     required this.subtitle,
     this.isYou = false,
   });
 
+  final String id;
   final String name;
   final int amount;
   final bool isPaid;
-  final String subtitle; // contoh: "GoPay • 16:10 WITA", "Menunggu pembayaran"
+  final String methodLabel;
+  final String subtitle;
   final bool isYou;
 }
 
@@ -83,7 +124,7 @@ class _OrderItem {
     required this.price,
   });
 
-  final String title; // contoh: "2× Kenangan Mantan Large"
+  final String title;
   final String note;
   final int price;
 }
@@ -97,6 +138,7 @@ class _Charge {
 
 class _BillDetail {
   const _BillDetail({
+    required this.id,
     required this.place,
     required this.dateLabel,
     required this.itemCount,
@@ -107,6 +149,7 @@ class _BillDetail {
     required this.charges,
   });
 
+  final String id;
   final String place;
   final String dateLabel;
   final int itemCount;
@@ -128,7 +171,7 @@ class _BillDetail {
     for (final m in members) {
       if (m.isYou) return m;
     }
-    return null;
+    return members.isNotEmpty ? members.first : null;
   }
 }
 
@@ -149,11 +192,11 @@ class _BillDetailScreenState extends State<BillDetailScreen> {
   bool _isLoading = true;
   bool _isSyncing = false;
   bool _initializedFromRoute = false;
-  Map<String, dynamic>? _billData;
+  BillModel? _billModel;
   int? _isSyncedFlag;
 
-  // ---- Status tampilan ----
-  int? _editing; // indeks anggota yang panel editnya terbuka
+  // ---- Status tampilan (edit anggota, struk) ----
+  int? _editing;
   bool _draftPaid = false;
   _PayMethod _draftMethod = _PayMethod.cash;
   bool _receiptOpen = true;
@@ -174,43 +217,31 @@ class _BillDetailScreenState extends State<BillDetailScreen> {
     if (!silent) setState(() => _isLoading = true);
 
     try {
-      final rows = await LocalDbService.instance.getAllCachedBills();
-      Map<String, dynamic>? matchedRow;
+      Map<String, dynamic>? matchedMap;
+      int? syncedInt;
 
-      // Hanya tagihan dengan id yang diminta. Tidak ada cadangan "terbaru",
-      // supaya tidak menampilkan tagihan lain secara diam-diam.
-      if (billId != null && billId.isNotEmpty) {
-        for (final row in rows) {
-          if (row['id']?.toString() == billId) {
-            matchedRow = row;
-            break;
-          }
+      // Hanya tagihan dengan id yang diminta agar tidak menampilkan tagihan lain secara diam-diam.
+      if (billId != null && billId.trim().isNotEmpty) {
+        matchedMap = await LocalDbService.instance.getBillById(billId.trim());
+        if (matchedMap != null) {
+          syncedInt = matchedMap['_isSynced'] == true ? 1 : 0;
         }
       }
 
-      if (matchedRow != null) {
-        final rawJson = matchedRow['data_json'] as String;
-        final decoded = jsonDecode(rawJson) as Map<String, dynamic>;
-        final syncedVal = matchedRow['is_synced'];
-        final isSyncedInt = syncedVal is int
-            ? syncedVal
-            : int.tryParse(syncedVal?.toString() ?? '0') ?? 0;
-
-        if (!mounted) return;
+      if (!mounted) return;
+      if (matchedMap != null) {
         setState(() {
-          _billData = decoded;
-          _isSyncedFlag = isSyncedInt;
+          _billModel = BillModel.fromJson(matchedMap!);
+          _isSyncedFlag = syncedInt;
           _isLoading = false;
         });
-        return;
+      } else {
+        setState(() {
+          _billModel = null;
+          _isSyncedFlag = null;
+          _isLoading = false;
+        });
       }
-
-      if (!mounted) return;
-      setState(() {
-        _billData = null;
-        _isSyncedFlag = null;
-        _isLoading = false;
-      });
     } catch (e) {
       if (!mounted) return;
       setState(() => _isLoading = false);
@@ -226,15 +257,15 @@ class _BillDetailScreenState extends State<BillDetailScreen> {
 
     try {
       await _sync.syncPendingBillsToFirestore();
-      final currentId = _billData?['id']?.toString();
+      final currentId = _billModel?.id;
       await _loadBillFromLocal(billId: currentId, silent: true);
 
       if (!mounted) return;
-      final ok = _isSyncedFlag == 1;
+      final synced = _isSyncedFlag == 1;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            ok
+            synced
                 ? 'Sinkronisasi berhasil'
                 : 'Belum tersinkron, coba lagi saat online',
           ),
@@ -252,121 +283,153 @@ class _BillDetailScreenState extends State<BillDetailScreen> {
     setState(() {
       _editing = index;
       _draftPaid = m.isPaid;
-      _draftMethod = _PayMethod.cash;
+      _draftMethod = _PayMethod.fromLabel(m.methodLabel);
     });
   }
 
   void _cancelEdit() => setState(() => _editing = null);
 
-  /// Simpan status anggota yang sedang diedit, lalu muat ulang dari SQLite.
-  /// Mengedit JSON mentah supaya metodeBayar dan waktuBayar tidak hilang
-  /// (ParticipantModel belum punya field itu).
   Future<void> _save(_Member m) async {
-    final i = _editing;
-    final data = _billData;
-    if (i == null || data == null) return;
+    final currentBill = _billModel;
+    if (currentBill == null || currentBill.id.isEmpty) return;
 
-    final updated = jsonDecode(jsonEncode(data)) as Map<String, dynamic>;
-    final key = updated['peserta'] is List ? 'peserta' : 'participants';
-    final peserta = updated[key];
-    if (peserta is! List || i >= peserta.length || peserta[i] is! Map) return;
-
-    // --- ubah peserta ---
-    final p = Map<String, dynamic>.from(peserta[i] as Map);
-    p['isPaid'] = _draftPaid;
-    if (_draftPaid) {
-      p['metodeBayar'] = _draftMethod.label;
-      p['waktuBayar'] = DateTime.now().toIso8601String();
-    } else {
-      p.remove('metodeBayar');
-      p.remove('waktuBayar');
-    }
-    peserta[i] = p;
-    updated['isLunas'] =
-        peserta.every((x) => x is Map && x['isPaid'] == true);
-    // --- selesai ubah peserta ---
+    final paidAtIso = DateTime.now().toIso8601String();
 
     try {
-      await _sync.saveBillLocalFirst(updated);
-      if (!mounted) return;
-      setState(() => _editing = null);
-      await _loadBillFromLocal(
-        billId: updated['id']?.toString(),
-        silent: true,
+      final updated =
+          await LocalDbService.instance.saveParticipantStatusLocalFirst(
+        billId: currentBill.id,
+        participantId: m.id,
+        targetPaid: _draftPaid,
+        metodeBayar: _draftMethod.label,
+        waktuBayar: _draftPaid ? paidAtIso : null,
       );
+
+      if (!mounted) return;
+      setState(() {
+        _billModel = updated;
+        _isSyncedFlag = 0;
+        _editing = null;
+      });
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Gagal menyimpan: $e')),
+        SnackBar(content: Text('Gagal menyimpan status pembayaran: $e')),
       );
     }
   }
 
-  // ---- Petakan data lokal ke model tampilan ----
-  /// Nama, nominal, dan status dari ParticipantModel. Metode dan waktu bayar
-  /// belum ada di model, jadi dibaca dari JSON mentah (indeks sama).
-  /// TODO(backend): pindahkan ke ParticipantModel (metodeBayar, waktuBayar,
-  /// isHost), lalu hapus pembacaan JSON mentah di sini.
-  List<_Member> _members(
-    BillModel bill,
-    Map<String, dynamic> d,
-    String? myName,
-  ) {
-    final raw = d['peserta'] ?? d['participants'];
-    final rawList = raw is List ? raw : const [];
+  double _toDouble(dynamic v) {
+    if (v is num) return v.toDouble();
+    return double.tryParse((v?.toString() ?? '').replaceAll(',', '')) ?? 0.0;
+  }
+
+  int _toInt(dynamic v) => _toDouble(v).round();
+
+  /// Petakan data model ke model tampilan rincian.
+  _BillDetail? _loadDetail(String? myName) {
+    final bill = _billModel;
+    if (bill == null) return null;
+
     final me = myName?.trim().toLowerCase();
     var youTaken = false;
 
-    final out = <_Member>[];
-    for (var i = 0; i < bill.peserta.length; i++) {
-      final p = bill.peserta[i];
-      final extra = i < rawList.length && rawList[i] is Map
-          ? rawList[i] as Map
-          : const <dynamic, dynamic>{};
-      final method = extra['metodeBayar']?.toString();
-      final at =
-          DateTime.tryParse(extra['waktuBayar']?.toString() ?? '')?.toLocal();
+    final members = bill.peserta.map((p) {
+      final method =
+          p.metodeBayar.trim().isNotEmpty ? p.metodeBayar.trim() : 'Cash';
+      final timeStr = _formatPaidTime(p.waktuBayar);
+      final subtitle = p.isPaid
+          ? (timeStr.isNotEmpty ? '$method • $timeStr' : 'Lunas via $method')
+          : 'Menunggu pembayaran';
 
-      // TODO(backend): ganti dengan ParticipantModel.isHost.
-      final flagged = extra['isHost'] == true || extra['isYou'] == true;
-      final named =
+      final matchedByName =
           me != null && me.isNotEmpty && p.nama.trim().toLowerCase() == me;
-      final isYou = !youTaken && (flagged || named);
+      final isYou = !youTaken && (p.isYou || matchedByName);
       if (isYou) youTaken = true;
 
-      final parts = <String>[
-        if (method != null && method.isNotEmpty) method,
-        if (at != null) '${_two(at.hour)}:${_two(at.minute)} ${_zone(at)}',
-      ];
-
-      out.add(_Member(
-        name: p.nama.isEmpty ? 'Peserta' : p.nama,
+      return _Member(
+        id: p.id.isNotEmpty ? p.id : p.nama,
+        name: p.nama.trim().isEmpty ? 'Peserta' : p.nama.trim(),
         amount: p.nominal.round(),
         isPaid: p.isPaid,
+        methodLabel: method,
+        subtitle: subtitle,
         isYou: isYou,
-        subtitle: p.isPaid
-            ? (parts.isEmpty ? 'Lunas' : parts.join(' • '))
-            : 'Menunggu pembayaran',
-      ));
+      );
+    }).toList();
+
+    final parsedItems = <_OrderItem>[];
+    double itemsSum = 0.0;
+    int totalUnits = 0;
+
+    for (final rawItem in bill.items) {
+      final qty = _toInt(rawItem['qty'] ?? rawItem['jumlah'] ?? 1);
+      final safeQty = qty > 0 ? qty : 1;
+      final unitPrice = _toDouble(
+        rawItem['hargaSatuan'] ?? rawItem['harga_satuan'] ?? rawItem['price'],
+      );
+      final lineTotal = rawItem['total'] != null || rawItem['harga'] != null
+          ? _toDouble(rawItem['total'] ?? rawItem['harga'])
+          : unitPrice * safeQty;
+
+      itemsSum += lineTotal;
+      totalUnits += safeQty;
+
+      final itemName = (rawItem['judul'] ??
+              rawItem['nama'] ??
+              rawItem['menu'] ??
+              'Item Pesanan')
+          .toString();
+      final buyer =
+          (rawItem['pemesan'] ?? rawItem['catatan'] ?? '').toString().trim();
+      final unitLabel = unitPrice > 0 ? '@ ${_rp(unitPrice.round())}' : '';
+      final noteParts = <String>[
+        if (unitLabel.isNotEmpty) unitLabel,
+        if (buyer.isNotEmpty) buyer,
+      ];
+
+      parsedItems.add(
+        _OrderItem(
+          title: safeQty > 1 ? '$safeQty× $itemName' : itemName,
+          note: noteParts.join(' • '),
+          price: lineTotal.round(),
+        ),
+      );
     }
-    return out;
-  }
 
-  _BillDetail? _loadDetail(String? myName) {
-    final d = _billData;
-    if (d == null) return null;
+    final total = bill.total.round();
+    final subtotal = itemsSum > 0
+        ? itemsSum.round()
+        : (bill.peserta.isNotEmpty
+            ? bill.peserta.fold<double>(0, (s, p) => s + p.nominal).round()
+            : total);
 
-    final bill = BillModel.fromJson(d);
+    final charges = <_Charge>[];
+    if (bill.persentasePajak > 0) {
+      final taxVal = (subtotal * (bill.persentasePajak / 100)).round();
+      charges.add(_Charge('Pajak (${bill.persentasePajak}%)', taxVal));
+    }
+    if (bill.persentaseLayanan > 0) {
+      final svcVal = (subtotal * (bill.persentaseLayanan / 100)).round();
+      charges.add(_Charge('Layanan (${bill.persentaseLayanan}%)', svcVal));
+    }
+    if (bill.voucher != 0) {
+      charges.add(_Charge('Voucher / Diskon', -bill.voucher.abs().round()));
+    }
+    if (bill.pembulatanKasir != 0) {
+      charges.add(_Charge('Pembulatan Kasir', bill.pembulatanKasir.round()));
+    }
 
     return _BillDetail(
-      place: bill.judul.isEmpty ? 'Tagihan' : bill.judul,
+      id: bill.id,
+      place: bill.judul.trim().isNotEmpty ? bill.judul.trim() : 'Tagihan',
       dateLabel: _dateLabel(bill.tanggal),
-      itemCount: 0,
-      total: bill.total.round(),
-      members: _members(bill, d, myName),
-      items: const [],
-      subtotal: bill.total.round(),
-      charges: const [],
+      itemCount: totalUnits > 0 ? totalUnits : parsedItems.length,
+      total: total,
+      members: members,
+      items: parsedItems,
+      subtotal: subtotal,
+      charges: charges,
     );
   }
 
@@ -424,8 +487,10 @@ class _BillDetailScreenState extends State<BillDetailScreen> {
         elevation: 0,
         scrolledUnderElevation: 0,
         centerTitle: false,
-        title: Text('Rincian Pembayaran',
-            style: text.titleMedium?.copyWith(fontSize: 20)),
+        title: Text(
+          'Rincian Pembayaran',
+          style: text.titleMedium?.copyWith(fontSize: 20),
+        ),
         actions: [
           IconButton(
             onPressed: _isSyncing ? null : _retrySyncAndReload,
@@ -499,32 +564,36 @@ class _BillDetailScreenState extends State<BillDetailScreen> {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Text.rich(TextSpan(
-                text: 'Terkumpul: ',
-                style: text.bodySmall?.copyWith(color: muted),
-                children: [
-                  TextSpan(
-                    text: _rp(d.collected),
-                    style: TextStyle(
-                      fontWeight: FontWeight.w700,
-                      color: cs.onSurface,
+              Text.rich(
+                TextSpan(
+                  text: 'Terkumpul: ',
+                  style: text.bodySmall?.copyWith(color: muted),
+                  children: [
+                    TextSpan(
+                      text: _rp(d.collected),
+                      style: TextStyle(
+                        fontWeight: FontWeight.w700,
+                        color: cs.onSurface,
+                      ),
                     ),
-                  ),
-                ],
-              )),
-              Text.rich(TextSpan(
-                text: 'Target: ',
-                style: text.bodySmall?.copyWith(color: muted),
-                children: [
-                  TextSpan(
-                    text: _rp(d.total),
-                    style: TextStyle(
-                      fontWeight: FontWeight.w700,
-                      color: cs.onSurface,
+                  ],
+                ),
+              ),
+              Text.rich(
+                TextSpan(
+                  text: 'Target: ',
+                  style: text.bodySmall?.copyWith(color: muted),
+                  children: [
+                    TextSpan(
+                      text: _rp(d.total),
+                      style: TextStyle(
+                        fontWeight: FontWeight.w700,
+                        color: cs.onSurface,
+                      ),
                     ),
-                  ),
-                ],
-              )),
+                  ],
+                ),
+              ),
             ],
           ),
           const SizedBox(height: 8),
@@ -564,7 +633,8 @@ class _BillDetailScreenState extends State<BillDetailScreen> {
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
               Container(
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
                 decoration: BoxDecoration(
                   color: extra.inputFill,
                   borderRadius: BorderRadius.circular(999),
@@ -572,9 +642,11 @@ class _BillDetailScreenState extends State<BillDetailScreen> {
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Text('Lunas',
-                        style: text.bodyMedium
-                            ?.copyWith(fontWeight: FontWeight.w500)),
+                    Text(
+                      'Lunas',
+                      style: text.bodyMedium
+                          ?.copyWith(fontWeight: FontWeight.w500),
+                    ),
                     const SizedBox(width: 8),
                     Switch(
                       value: _draftPaid,
@@ -643,19 +715,25 @@ class _BillDetailScreenState extends State<BillDetailScreen> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(item.title,
-                            style: text.titleMedium?.copyWith(fontSize: 16)),
+                        Text(
+                          item.title,
+                          style: text.titleMedium?.copyWith(fontSize: 16),
+                        ),
                         if (item.note.isNotEmpty) ...[
                           const SizedBox(height: 2),
-                          Text(item.note,
-                              style: text.bodySmall?.copyWith(color: muted)),
+                          Text(
+                            item.note,
+                            style: text.bodySmall?.copyWith(color: muted),
+                          ),
                         ],
                       ],
                     ),
                   ),
                   const SizedBox(width: 12),
-                  Text(_rp(item.price),
-                      style: text.titleMedium?.copyWith(fontSize: 16)),
+                  Text(
+                    _rp(item.price),
+                    style: text.titleMedium?.copyWith(fontSize: 16),
+                  ),
                 ],
               ),
             ),
@@ -669,8 +747,10 @@ class _BillDetailScreenState extends State<BillDetailScreen> {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Text('Total Akhir Struk',
-                  style: text.titleMedium?.copyWith(fontSize: 18)),
+              Text(
+                'Total Akhir Struk',
+                style: text.titleMedium?.copyWith(fontSize: 18),
+              ),
               Text(
                 _rp(d.total),
                 style: text.titleMedium?.copyWith(
@@ -758,16 +838,20 @@ class _SummaryCard extends StatelessWidget {
             total: detail.members.length,
           ),
           const SizedBox(height: 16),
-          Text(detail.place,
-              style: text.headlineMedium?.copyWith(fontSize: 28)),
+          Text(
+            detail.place,
+            style: text.headlineMedium?.copyWith(fontSize: 28),
+          ),
           const SizedBox(height: 4),
           Row(
             children: [
               Icon(Icons.calendar_today_outlined, size: 16, color: muted),
               const SizedBox(width: 6),
               Flexible(
-                child: Text(detail.dateLabel,
-                    style: text.bodySmall?.copyWith(color: muted)),
+                child: Text(
+                  detail.dateLabel,
+                  style: text.bodySmall?.copyWith(color: muted),
+                ),
               ),
             ],
           ),
@@ -806,13 +890,17 @@ class _SummaryCard extends StatelessWidget {
                       const SizedBox(width: 8),
                       Container(
                         padding: const EdgeInsets.symmetric(
-                            horizontal: 12, vertical: 6),
+                          horizontal: 12,
+                          vertical: 6,
+                        ),
                         decoration: BoxDecoration(
                           color: extra.mint,
                           borderRadius: BorderRadius.circular(999),
                         ),
-                        child: Text('${detail.itemCount} Pesanan',
-                            style: text.labelSmall),
+                        child: Text(
+                          '${detail.itemCount} Pesanan',
+                          style: text.labelSmall,
+                        ),
                       ),
                     ],
                   ],
@@ -934,8 +1022,10 @@ class _MiniStat extends StatelessWidget {
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Text(value,
-                    style: text.titleMedium?.copyWith(fontSize: 16)),
+                Text(
+                  value,
+                  style: text.titleMedium?.copyWith(fontSize: 16),
+                ),
                 if (trailing != null) ...[
                   const SizedBox(width: 6),
                   trailing!,
@@ -1059,15 +1149,19 @@ class _MemberRow extends StatelessWidget {
                 Row(
                   children: [
                     Flexible(
-                      child: Text(member.name,
-                          overflow: TextOverflow.ellipsis,
-                          style: text.titleMedium?.copyWith(fontSize: 16)),
+                      child: Text(
+                        member.name,
+                        overflow: TextOverflow.ellipsis,
+                        style: text.titleMedium?.copyWith(fontSize: 16),
+                      ),
                     ),
                     if (member.isYou) ...[
                       const SizedBox(width: 8),
                       Container(
                         padding: const EdgeInsets.symmetric(
-                            horizontal: 8, vertical: 2),
+                          horizontal: 8,
+                          vertical: 2,
+                        ),
                         decoration: BoxDecoration(
                           color: extra.mint,
                           borderRadius: BorderRadius.circular(999),
@@ -1090,8 +1184,10 @@ class _MemberRow extends StatelessWidget {
           Column(
             crossAxisAlignment: CrossAxisAlignment.end,
             children: [
-              Text(_rp(member.amount),
-                  style: text.titleMedium?.copyWith(fontSize: 17)),
+              Text(
+                _rp(member.amount),
+                style: text.titleMedium?.copyWith(fontSize: 17),
+              ),
               const SizedBox(height: 2),
               if (member.isPaid)
                 Row(
@@ -1099,13 +1195,17 @@ class _MemberRow extends StatelessWidget {
                   children: [
                     Icon(Icons.check_circle, size: 14, color: cs.secondary),
                     const SizedBox(width: 4),
-                    Text('Lunas',
-                        style: text.bodySmall?.copyWith(color: cs.secondary)),
+                    Text(
+                      'Lunas',
+                      style: text.bodySmall?.copyWith(color: cs.secondary),
+                    ),
                   ],
                 )
               else
-                Text('Belum Bayar',
-                    style: text.bodySmall?.copyWith(color: cs.error)),
+                Text(
+                  'Belum Bayar',
+                  style: text.bodySmall?.copyWith(color: cs.error),
+                ),
             ],
           ),
           const SizedBox(width: 12),
