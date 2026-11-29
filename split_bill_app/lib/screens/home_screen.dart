@@ -92,9 +92,9 @@ class _HomeScreenState extends State<HomeScreen> {
         id: m.id,
         place: m.judul.isNotEmpty ? m.judul : 'Tagihan',
         total: m.total.round(),
-        date: '-',
-        paidCount: 0,
-        memberCount: 0,
+        date: '${m.tanggal.day}/${m.tanggal.month}/${m.tanggal.year}',
+        paidCount: m.peserta.where((p) => p.isPaid).length,
+        memberCount: m.peserta.length,
       );
     }).toList();
   }
