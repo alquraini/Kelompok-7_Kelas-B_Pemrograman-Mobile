@@ -1,15 +1,53 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
 import '../services/local_db_service.dart';
 import '../services/sync_service.dart';
 import '../core/constants/app_assets.dart';
 import '../core/theme/app_theme.dart';
+import '../models/bill_model.dart';
+import '../providers/auth_provider.dart';
 
 String _rp(int v) {
   final s = v
       .toString()
       .replaceAllMapped(RegExp(r'\B(?=(\d{3})+(?!\d))'), (_) => '.');
   return 'Rp $s';
+}
+
+String _zone(DateTime d) {
+  switch (d.timeZoneOffset.inHours) {
+    case 7:
+      return 'WIB';
+    case 8:
+      return 'WITA';
+    case 9:
+      return 'WIT';
+    default:
+      return 'UTC${d.timeZoneOffset.inHours >= 0 ? '+' : ''}${d.timeZoneOffset.inHours}';
+  }
+}
+
+String _two(int n) => n.toString().padLeft(2, '0');
+
+String _dateLabel(DateTime raw) {
+  final d = raw.toLocal();
+  const days = ['Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu', 'Minggu'];
+  const months = [
+    'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni',
+    'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember',
+  ];
+  return '${days[d.weekday - 1]}, ${d.day} ${months[d.month - 1]} ${d.year}'
+      ' • ${_two(d.hour)}:${_two(d.minute)} ${_zone(d)}';
+}
+
+/// Nama pengguna yang sedang login (aturan sama dengan sapaan di Beranda).
+String? _myName(AuthProvider auth) {
+  final display = auth.user?.displayName?.trim();
+  if (display != null && display.isNotEmpty) return display;
+  final email = auth.userEmail?.trim();
+  if (email != null && email.contains('@')) return email.split('@').first;
+  return null;
 }
 
 enum _PayMethod {
@@ -21,8 +59,7 @@ enum _PayMethod {
   final String label;
 }
 
-/// Satu anggota patungan.
-/// TODO(backend): petakan dari model asli di folder models/.
+/// Satu anggota patungan (bentuk tampilan).
 class _Member {
   const _Member({
     required this.name,
@@ -35,7 +72,7 @@ class _Member {
   final String name;
   final int amount;
   final bool isPaid;
-  final String subtitle; // contoh: "GoPay • 16:10 WIB", "Menunggu Transfer"
+  final String subtitle; // contoh: "GoPay • 16:10 WITA", "Menunggu pembayaran"
   final bool isYou;
 }
 
@@ -47,7 +84,7 @@ class _OrderItem {
   });
 
   final String title; // contoh: "2× Kenangan Mantan Large"
-  final String note; // contoh: "@ Rp 24.000 • Raka & Dimas"
+  final String note;
   final int price;
 }
 
@@ -96,21 +133,26 @@ class _BillDetail {
 }
 
 class BillDetailScreen extends StatefulWidget {
-  const BillDetailScreen({super.key});
+  const BillDetailScreen({super.key, this.syncService});
+
+  /// Untuk tes. Kalau kosong, dipakai SyncService asli.
+  final SyncService? syncService;
 
   @override
   State<BillDetailScreen> createState() => _BillDetailScreenState();
 }
 
 class _BillDetailScreenState extends State<BillDetailScreen> {
-  // ---- Data lokal dan sinkron (logika Heniel) ----
+  late final SyncService _sync = widget.syncService ?? SyncService();
+
+  // ---- Data lokal dan sinkron ----
   bool _isLoading = true;
   bool _isSyncing = false;
   bool _initializedFromRoute = false;
   Map<String, dynamic>? _billData;
   int? _isSyncedFlag;
 
-  // ---- Status tampilan (edit anggota, struk) ----
+  // ---- Status tampilan ----
   int? _editing; // indeks anggota yang panel editnya terbuka
   bool _draftPaid = false;
   _PayMethod _draftMethod = _PayMethod.cash;
@@ -127,13 +169,16 @@ class _BillDetailScreenState extends State<BillDetailScreen> {
     }
   }
 
-  Future<void> _loadBillFromLocal({String? billId}) async {
-    setState(() => _isLoading = true);
+  /// [silent] = true: tidak menampilkan spinner (dipakai setelah simpan/sinkron).
+  Future<void> _loadBillFromLocal({String? billId, bool silent = false}) async {
+    if (!silent) setState(() => _isLoading = true);
 
     try {
       final rows = await LocalDbService.instance.getAllCachedBills();
       Map<String, dynamic>? matchedRow;
 
+      // Hanya tagihan dengan id yang diminta. Tidak ada cadangan "terbaru",
+      // supaya tidak menampilkan tagihan lain secara diam-diam.
       if (billId != null && billId.isNotEmpty) {
         for (final row in rows) {
           if (row['id']?.toString() == billId) {
@@ -142,9 +187,6 @@ class _BillDetailScreenState extends State<BillDetailScreen> {
           }
         }
       }
-
-      // Fallback ke tagihan terbaru di SQLite jika billId kosong atau tidak ditemukan
-      matchedRow ??= rows.isNotEmpty ? rows.first : null;
 
       if (matchedRow != null) {
         final rawJson = matchedRow['data_json'] as String;
@@ -183,13 +225,20 @@ class _BillDetailScreenState extends State<BillDetailScreen> {
     setState(() => _isSyncing = true);
 
     try {
-      await SyncService().syncPendingBillsToFirestore();
+      await _sync.syncPendingBillsToFirestore();
       final currentId = _billData?['id']?.toString();
-      await _loadBillFromLocal(billId: currentId);
+      await _loadBillFromLocal(billId: currentId, silent: true);
 
       if (!mounted) return;
+      final ok = _isSyncedFlag == 1;
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Sinkronisasi tagihan diperbarui')),
+        SnackBar(
+          content: Text(
+            ok
+                ? 'Sinkronisasi berhasil'
+                : 'Belum tersinkron, coba lagi saat online',
+          ),
+        ),
       );
     } finally {
       if (mounted) {
@@ -209,30 +258,114 @@ class _BillDetailScreenState extends State<BillDetailScreen> {
 
   void _cancelEdit() => setState(() => _editing = null);
 
-  void _save(_Member m) {
-    // TODO(backend): simpan status lunas, metode (_draftMethod), dan waktu.
-    setState(() => _editing = null);
+  /// Simpan status anggota yang sedang diedit, lalu muat ulang dari SQLite.
+  /// Mengedit JSON mentah supaya metodeBayar dan waktuBayar tidak hilang
+  /// (ParticipantModel belum punya field itu).
+  Future<void> _save(_Member m) async {
+    final i = _editing;
+    final data = _billData;
+    if (i == null || data == null) return;
+
+    final updated = jsonDecode(jsonEncode(data)) as Map<String, dynamic>;
+    final key = updated['peserta'] is List ? 'peserta' : 'participants';
+    final peserta = updated[key];
+    if (peserta is! List || i >= peserta.length || peserta[i] is! Map) return;
+
+    // --- ubah peserta ---
+    final p = Map<String, dynamic>.from(peserta[i] as Map);
+    p['isPaid'] = _draftPaid;
+    if (_draftPaid) {
+      p['metodeBayar'] = _draftMethod.label;
+      p['waktuBayar'] = DateTime.now().toIso8601String();
+    } else {
+      p.remove('metodeBayar');
+      p.remove('waktuBayar');
+    }
+    peserta[i] = p;
+    updated['isLunas'] =
+        peserta.every((x) => x is Map && x['isPaid'] == true);
+    // --- selesai ubah peserta ---
+
+    try {
+      await _sync.saveBillLocalFirst(updated);
+      if (!mounted) return;
+      setState(() => _editing = null);
+      await _loadBillFromLocal(
+        billId: updated['id']?.toString(),
+        silent: true,
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Gagal menyimpan: $e')),
+      );
+    }
   }
 
-  int _toInt(Object? v) {
-    if (v is num) return v.round();
-    return (num.tryParse(v?.toString() ?? '') ?? 0).round();
+  // ---- Petakan data lokal ke model tampilan ----
+  /// Nama, nominal, dan status dari ParticipantModel. Metode dan waktu bayar
+  /// belum ada di model, jadi dibaca dari JSON mentah (indeks sama).
+  /// TODO(backend): pindahkan ke ParticipantModel (metodeBayar, waktuBayar,
+  /// isHost), lalu hapus pembacaan JSON mentah di sini.
+  List<_Member> _members(
+    BillModel bill,
+    Map<String, dynamic> d,
+    String? myName,
+  ) {
+    final raw = d['peserta'] ?? d['participants'];
+    final rawList = raw is List ? raw : const [];
+    final me = myName?.trim().toLowerCase();
+    var youTaken = false;
+
+    final out = <_Member>[];
+    for (var i = 0; i < bill.peserta.length; i++) {
+      final p = bill.peserta[i];
+      final extra = i < rawList.length && rawList[i] is Map
+          ? rawList[i] as Map
+          : const <dynamic, dynamic>{};
+      final method = extra['metodeBayar']?.toString();
+      final at =
+          DateTime.tryParse(extra['waktuBayar']?.toString() ?? '')?.toLocal();
+
+      // TODO(backend): ganti dengan ParticipantModel.isHost.
+      final flagged = extra['isHost'] == true || extra['isYou'] == true;
+      final named =
+          me != null && me.isNotEmpty && p.nama.trim().toLowerCase() == me;
+      final isYou = !youTaken && (flagged || named);
+      if (isYou) youTaken = true;
+
+      final parts = <String>[
+        if (method != null && method.isNotEmpty) method,
+        if (at != null) '${_two(at.hour)}:${_two(at.minute)} ${_zone(at)}',
+      ];
+
+      out.add(_Member(
+        name: p.nama.isEmpty ? 'Peserta' : p.nama,
+        amount: p.nominal.round(),
+        isPaid: p.isPaid,
+        isYou: isYou,
+        subtitle: p.isPaid
+            ? (parts.isEmpty ? 'Lunas' : parts.join(' • '))
+            : 'Menunggu pembayaran',
+      ));
+    }
+    return out;
   }
 
-  /// Petakan data lokal (SQLite) ke model tampilan.
-  /// TODO(backend): data lokal belum punya anggota, item, dan biaya.
-  _BillDetail? _loadDetail() {
+  _BillDetail? _loadDetail(String? myName) {
     final d = _billData;
     if (d == null) return null;
-    final total = _toInt(d['amount']);
+
+    final bill = BillModel.fromJson(d);
+
     return _BillDetail(
-      place: d['title']?.toString() ?? 'Tagihan',
-      dateLabel: d['updatedAt']?.toString() ?? '-',
+      place: bill.judul.isEmpty ? 'Tagihan' : bill.judul,
+      dateLabel: _dateLabel(bill.tanggal),
       itemCount: 0,
-      total: total,
-      members: const [],
+      total: bill.total.round(),
+      members: _members(bill, d, myName),
       items: const [],
-      subtotal: total,
+      subtotal: bill.total.round(),
       charges: const [],
     );
   }
@@ -281,7 +414,8 @@ class _BillDetailScreenState extends State<BillDetailScreen> {
     final text = theme.textTheme;
     final isDark = theme.brightness == Brightness.dark;
     final bg = isDark ? cs.surface : const Color(0xFFFAFAFF);
-    final detail = _loadDetail();
+    final auth = context.watch<AuthProvider>();
+    final detail = _loadDetail(_myName(auth));
 
     return Scaffold(
       backgroundColor: bg,
@@ -318,8 +452,10 @@ class _BillDetailScreenState extends State<BillDetailScreen> {
                     _SummaryCard(detail),
                     const SizedBox(height: 20),
                     _buildProgress(detail),
-                    const SizedBox(height: 20),
-                    _buildReceipt(detail),
+                    if (detail.items.isNotEmpty) ...[
+                      const SizedBox(height: 20),
+                      _buildReceipt(detail),
+                    ],
                   ],
                 ),
     );
@@ -509,9 +645,11 @@ class _BillDetailScreenState extends State<BillDetailScreen> {
                       children: [
                         Text(item.title,
                             style: text.titleMedium?.copyWith(fontSize: 16)),
-                        const SizedBox(height: 2),
-                        Text(item.note,
-                            style: text.bodySmall?.copyWith(color: muted)),
+                        if (item.note.isNotEmpty) ...[
+                          const SizedBox(height: 2),
+                          Text(item.note,
+                              style: text.bodySmall?.copyWith(color: muted)),
+                        ],
                       ],
                     ),
                   ),
@@ -664,17 +802,19 @@ class _SummaryCard extends StatelessWidget {
                         ),
                       ),
                     ),
-                    const SizedBox(width: 8),
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 12, vertical: 6),
-                      decoration: BoxDecoration(
-                        color: extra.mint,
-                        borderRadius: BorderRadius.circular(999),
+                    if (detail.itemCount > 0) ...[
+                      const SizedBox(width: 8),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 12, vertical: 6),
+                        decoration: BoxDecoration(
+                          color: extra.mint,
+                          borderRadius: BorderRadius.circular(999),
+                        ),
+                        child: Text('${detail.itemCount} Pesanan',
+                            style: text.labelSmall),
                       ),
-                      child: Text('${detail.itemCount} Pesanan',
-                          style: text.labelSmall),
-                    ),
+                    ],
                   ],
                 ),
               ],
