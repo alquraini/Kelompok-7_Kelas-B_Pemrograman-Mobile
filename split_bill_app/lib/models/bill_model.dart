@@ -29,50 +29,83 @@ class BillModel {
     required this.userId,
   });
 
-  factory BillModel.fromJson(Map<String, dynamic> json) {
-    final rawParticipants = json['peserta'] ?? json['participants'];
-    final parsedParticipants = <ParticipantModel>[];
-    if (rawParticipants is List) {
-      for (final item in rawParticipants) {
-        if (item is Map) {
-          parsedParticipants.add(
-            ParticipantModel.fromJson(Map<String, dynamic>.from(item)),
-          );
+  factory BillModel.fromJson(Map<String, dynamic>? json) {
+    final safeJson = json ?? const <String, dynamic>{};
+
+    try {
+      final rawParticipants = safeJson['peserta'] ?? safeJson['participants'];
+      final parsedParticipants = <ParticipantModel>[];
+      if (rawParticipants is List) {
+        for (final item in rawParticipants) {
+          try {
+            if (item is Map) {
+              parsedParticipants.add(
+                ParticipantModel.fromJson(Map<String, dynamic>.from(item)),
+              );
+            }
+          } catch (_) {
+            // Lewati data peserta yang rusak agar tidak menjatuhkan seluruh tagihan
+          }
         }
       }
-    }
 
-    final rawItems =
-        json['items'] ?? json['itemPesanan'] ?? json['item_pesanan'];
-    final parsedItems = [];
-    if (rawItems is List) {
-      for (final item in rawItems) {
-        if (item is Map) {
-          parsedItems.add(Map<String, dynamic>.from(item));
+      final rawItems = safeJson['items'] ??
+          safeJson['itemPesanan'] ??
+          safeJson['item_pesanan'];
+      final parsedItems = [];
+      if (rawItems is List) {
+        for (final item in rawItems) {
+          try {
+            if (item is Map) {
+              parsedItems.add(_sanitizeItemMap(Map<String, dynamic>.from(item)));
+            }
+          } catch (_) {
+            // Lewati item struk yang tidak valid
+          }
         }
       }
-    }
 
-    return BillModel(
-      id: (json['id'] ?? '').toString(),
-      judul: (json['judul'] ?? json['title'] ?? 'Tagihan').toString(),
-      tanggal: _toDateTime(json['tanggal'] ?? json['createdAt']),
-      total: _toDouble(json['total'] ?? json['totalAmount']),
-      persentasePajak: _toDouble(
-        json['persentasePajak'] ?? json['persentase_pajak'],
-      ),
-      persentaseLayanan: _toDouble(
-        json['persentaseLayanan'] ?? json['persentase_layanan'],
-      ),
-      voucher: _toDouble(json['voucher'] ?? json['diskon'] ?? json['discount']),
-      pembulatanKasir: _toDouble(
-        json['pembulatanKasir'] ?? json['pembulatan_kasir'] ?? json['rounding'],
-      ),
-      items: parsedItems,
-      peserta: parsedParticipants,
-      isLunas: _toBool(json['isLunas'] ?? json['is_lunas']),
-      userId: (json['userId'] ?? json['user_id'] ?? '').toString(),
-    );
+      final rawTitle =
+          (safeJson['judul'] ?? safeJson['title'] ?? '').toString().trim();
+      final judulAman = rawTitle.isNotEmpty ? rawTitle : 'Tagihan';
+
+      return BillModel(
+        id: (safeJson['id'] ?? '').toString().trim(),
+        judul: judulAman,
+        tanggal: _toDateTime(safeJson['tanggal'] ?? safeJson['createdAt']),
+        total: _toDouble(safeJson['total'] ?? safeJson['totalAmount']),
+        persentasePajak: _toDouble(
+          safeJson['persentasePajak'] ?? safeJson['persentase_pajak'],
+        ),
+        persentaseLayanan: _toDouble(
+          safeJson['persentaseLayanan'] ?? safeJson['persentase_layanan'],
+        ),
+        voucher: _toDouble(
+          safeJson['voucher'] ?? safeJson['diskon'] ?? safeJson['discount'],
+        ),
+        pembulatanKasir: _toDouble(
+          safeJson['pembulatanKasir'] ??
+              safeJson['pembulatan_kasir'] ??
+              safeJson['rounding'],
+        ),
+        items: parsedItems,
+        peserta: parsedParticipants,
+        isLunas: _toBool(safeJson['isLunas'] ?? safeJson['is_lunas']),
+        userId: (safeJson['userId'] ?? safeJson['user_id'] ?? '')
+            .toString()
+            .trim(),
+      );
+    } catch (_) {
+      return BillModel(
+        id: (safeJson['id'] ?? '').toString().trim(),
+        judul: 'Tagihan',
+        tanggal: DateTime.now(),
+        total: 0.0,
+        userId: (safeJson['userId'] ?? safeJson['user_id'] ?? '')
+            .toString()
+            .trim(),
+      );
+    }
   }
 
   Map<String, dynamic> toJson() {
@@ -129,10 +162,15 @@ class BillModel {
     int decimals = 2,
   }) {
     if (weights.isEmpty) return const [];
+    final safeTotal =
+        (targetTotal.isNaN || targetTotal.isInfinite) ? 0.0 : targetTotal;
     final factor = _pow10(decimals);
-    final totalCents = (targetTotal * factor).round();
+    final totalCents = (safeTotal * factor).round();
 
-    final positiveWeights = weights.map((w) => w < 0 ? 0.0 : w).toList();
+    final positiveWeights = weights.map((w) {
+      if (w.isNaN || w.isInfinite || w < 0) return 0.0;
+      return w;
+    }).toList();
     final sumWeights = positiveWeights.fold<double>(0.0, (a, b) => a + b);
 
     final effectiveWeights = sumWeights > 0
@@ -162,6 +200,25 @@ class BillModel {
     return flooredCents.map((c) => c / factor).toList();
   }
 
+  static Map<String, dynamic> _sanitizeItemMap(Map<String, dynamic> raw) {
+    final copy = Map<String, dynamic>.from(raw);
+    final title = (copy['judul'] ?? copy['nama'] ?? copy['menu'] ?? 'Item')
+        .toString()
+        .trim();
+    final qtyRaw = _toDouble(copy['qty'] ?? copy['jumlah'] ?? 1);
+    final qty = qtyRaw > 0 ? qtyRaw.round() : 1;
+
+    copy['judul'] = title.isNotEmpty ? title : 'Item';
+    copy['qty'] = qty;
+    if (copy['harga'] != null) {
+      copy['harga'] = _toDouble(copy['harga']);
+    }
+    if (copy['hargaSatuan'] != null) {
+      copy['hargaSatuan'] = _toDouble(copy['hargaSatuan']);
+    }
+    return copy;
+  }
+
   static int _pow10(int exp) {
     var result = 1;
     for (var i = 0; i < exp; i++) {
@@ -177,6 +234,7 @@ class BillModel {
       return value.toDouble();
     }
     final cleaned = value.toString().replaceAll(',', '').trim();
+    if (cleaned.isEmpty) return 0.0;
     final parsed = double.tryParse(cleaned);
     if (parsed == null || parsed.isNaN || parsed.isInfinite) return 0.0;
     return parsed;
@@ -193,19 +251,39 @@ class BillModel {
   }
 
   static DateTime _toDateTime(dynamic value) {
+    if (value == null) return DateTime.now();
     if (value is DateTime) return value;
     if (value is int) {
-      return DateTime.fromMillisecondsSinceEpoch(value);
-    }
-    if (value is String && value.trim().isNotEmpty) {
-      return DateTime.tryParse(value.trim()) ?? DateTime.now();
-    }
-    if (value != null) {
       try {
-        final dt = (value as dynamic).toDate();
-        if (dt is DateTime) return dt;
-      } catch (_) {}
+        return DateTime.fromMillisecondsSinceEpoch(value);
+      } catch (_) {
+        return DateTime.now();
+      }
     }
+    if (value is num && !value.isNaN && !value.isInfinite) {
+      try {
+        return DateTime.fromMillisecondsSinceEpoch(value.round());
+      } catch (_) {
+        return DateTime.now();
+      }
+    }
+    if (value is String) {
+      final trimmed = value.trim();
+      if (trimmed.isEmpty) return DateTime.now();
+      final parsed = DateTime.tryParse(trimmed);
+      if (parsed != null) return parsed;
+      final asEpoch = int.tryParse(trimmed);
+      if (asEpoch != null) {
+        try {
+          return DateTime.fromMillisecondsSinceEpoch(asEpoch);
+        } catch (_) {}
+      }
+      return DateTime.now();
+    }
+    try {
+      final dt = (value as dynamic).toDate();
+      if (dt is DateTime) return dt;
+    } catch (_) {}
     return DateTime.now();
   }
 }
