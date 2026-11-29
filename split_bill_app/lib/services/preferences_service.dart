@@ -5,12 +5,16 @@ class AppInitialPreferences {
   final bool isLoggedIn;
   final String? userId;
   final String? userEmail;
+  final String baseCurrency;
+  final String targetCurrency;
 
   const AppInitialPreferences({
     required this.isDarkMode,
     required this.isLoggedIn,
     this.userId,
     this.userEmail,
+    this.baseCurrency = 'USD',
+    this.targetCurrency = 'IDR',
   });
 }
 
@@ -22,20 +26,39 @@ class PreferencesService {
   static const String _keyIsLoggedIn = 'pref_is_logged_in';
   static const String _keyUserId = 'pref_user_id';
   static const String _keyUserEmail = 'pref_user_email';
+  static const String _keyBaseCurrency = 'pref_base_currency';
+  static const String _keyTargetCurrency = 'pref_target_currency';
 
-  /// Menyimpan preferensi mode gelap (dark mode)
   Future<void> setDarkMode(bool value) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool(_keyDarkMode, value);
   }
 
-  /// Membaca preferensi mode gelap (default: false / light mode)
   Future<bool> isDarkMode() async {
     final prefs = await SharedPreferences.getInstance();
     return prefs.getBool(_keyDarkMode) ?? false;
   }
 
-  /// Menyimpan status sesi login terakhir
+  Future<void> setBaseCurrency(String currency) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_keyBaseCurrency, currency.trim().toUpperCase());
+  }
+
+  Future<String> getBaseCurrency() async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getString(_keyBaseCurrency) ?? 'USD';
+  }
+
+  Future<void> setTargetCurrency(String currency) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_keyTargetCurrency, currency.trim().toUpperCase());
+  }
+
+  Future<String> getTargetCurrency() async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getString(_keyTargetCurrency) ?? 'IDR';
+  }
+
   Future<void> saveUserSession({
     required bool isLoggedIn,
     String? userId,
@@ -57,25 +80,21 @@ class PreferencesService {
     }
   }
 
-  /// Membaca apakah sesi login terakhir masih aktif
   Future<bool> isLoggedIn() async {
     final prefs = await SharedPreferences.getInstance();
     return prefs.getBool(_keyIsLoggedIn) ?? false;
   }
 
-  /// Membaca userId tersimpan dari sesi terakhir
   Future<String?> getSavedUserId() async {
     final prefs = await SharedPreferences.getInstance();
     return prefs.getString(_keyUserId);
   }
 
-  /// Membaca email tersimpan dari sesi terakhir
   Future<String?> getSavedUserEmail() async {
     final prefs = await SharedPreferences.getInstance();
     return prefs.getString(_keyUserEmail);
   }
 
-  /// Menghapus sesi login saat user logout
   Future<void> clearUserSession() async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool(_keyIsLoggedIn, false);
@@ -83,7 +102,6 @@ class PreferencesService {
     await prefs.remove(_keyUserEmail);
   }
 
-  /// Memuat seluruh preferensi awal saat aplikasi pertama kali dijalankan
   Future<AppInitialPreferences> loadInitialPreferences() async {
     final prefs = await SharedPreferences.getInstance();
     return AppInitialPreferences(
@@ -91,6 +109,8 @@ class PreferencesService {
       isLoggedIn: prefs.getBool(_keyIsLoggedIn) ?? false,
       userId: prefs.getString(_keyUserId),
       userEmail: prefs.getString(_keyUserEmail),
+      baseCurrency: prefs.getString(_keyBaseCurrency) ?? 'USD',
+      targetCurrency: prefs.getString(_keyTargetCurrency) ?? 'IDR',
     );
   }
 }
