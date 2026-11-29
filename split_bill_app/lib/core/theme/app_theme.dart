@@ -19,7 +19,7 @@ class SplitInColors extends ThemeExtension<SplitInColors> {
     mint: Color(0xFFE6F2EA),
     beige: Color(0xFFF4E8D6),
     sky: Color(0xFFE5F0FA),
-    inputFill: Color(0xF1F3FFF),
+    inputFill: Color(0xFFF1F3FF),
   );
 
   // Color Theme Dark (mint, beige, sky)
@@ -31,7 +31,12 @@ class SplitInColors extends ThemeExtension<SplitInColors> {
   );
 
   @override
-  SplitInColors copyWith({Color? mint, Color? beige, Color? sky, Color? inputFill}) =>
+  SplitInColors copyWith({
+    Color? mint,
+    Color? beige,
+    Color? sky,
+    Color? inputFill,
+  }) =>
       SplitInColors(
         mint: mint ?? this.mint,
         beige: beige ?? this.beige,
@@ -57,7 +62,7 @@ class AppTheme {
   static const _charcoal = Color(0xFF1E232C);
   static const _sage = Color(0xFF4B6353);
 
-  static final ColorScheme _lightScheme = const ColorScheme.light(
+  static const ColorScheme _lightScheme = ColorScheme.light(
     primary: _charcoal,
     onPrimary: Colors.white,
     secondary: _sage,
@@ -67,12 +72,12 @@ class AppTheme {
     tertiaryContainer: Color(0xFFF4E8D6),
     surface: Colors.white,
     onSurface: _charcoal,
-    surfaceContainerHighest: Color(0xF1F3FFF),
+    surfaceContainerHighest: Color(0xFFF1F3FF),
     error: Color(0xFFB91C1C),
     errorContainer: Color(0xFFFEE2E2),
   );
 
-  static final ColorScheme _darkScheme = const ColorScheme.dark(
+  static const ColorScheme _darkScheme = ColorScheme.dark(
     primary: Color(0xFFE6F2EA),
     onPrimary: _charcoal,
     secondary: Color(0xFF8FB39D),
@@ -91,10 +96,17 @@ class AppTheme {
   static ThemeData get dark => _build(_darkScheme, SplitInColors.dark);
 
   static ThemeData _build(ColorScheme cs, SplitInColors extra) {
-    final base = ThemeData(useMaterial3: true, colorScheme: cs, fontFamily: 'Google Sans');
-        
-    TextStyle f(double size, [FontWeight w = FontWeight.w400]) =>
-        TextStyle(fontFamily: 'Google Sans', fontSize: size, fontWeight: w);
+    final base = ThemeData(
+      useMaterial3: true,
+      colorScheme: cs,
+      fontFamily: 'Google Sans',
+    );
+
+    TextStyle f(double size, [FontWeight w = FontWeight.w400]) => TextStyle(
+          fontFamily: 'Google Sans',
+          fontSize: size,
+          fontWeight: w,
+        );
 
     final text = base.textTheme
         .copyWith(

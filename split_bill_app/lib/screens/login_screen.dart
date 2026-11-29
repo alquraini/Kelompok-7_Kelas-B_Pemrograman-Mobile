@@ -58,6 +58,8 @@ class _LoginScreenState extends State<LoginScreen> {
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
+            Image.asset(AppAssets.logo, width: 80),
+            const SizedBox(height: 20),
             TextField(
               controller: _emailController,
               keyboardType: TextInputType.emailAddress,
@@ -97,20 +99,6 @@ class _LoginScreenState extends State<LoginScreen> {
             ],
           ],
         ),
-      body: Center(
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Image.asset(AppAssets.logo, width: 80),
-            const SizedBox(height: 20),
-            ElevatedButton(
-              onPressed: () {
-                Navigator.pushNamed(context, AppRoutes.home);
-              },
-              child: const Text('Login'),
-            ),
-          ],
-        )
       ),
     );
   }
