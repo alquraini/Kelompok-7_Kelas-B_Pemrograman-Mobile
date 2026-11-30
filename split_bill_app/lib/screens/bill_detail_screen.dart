@@ -303,6 +303,7 @@ class _BillDetailScreenState extends State<BillDetailScreen> {
         targetPaid: _draftPaid,
         metodeBayar: _draftMethod.label,
         waktuBayar: _draftPaid ? paidAtIso : null,
+        syncService: _sync,
       );
 
       if (!mounted) return;
@@ -325,6 +326,11 @@ class _BillDetailScreenState extends State<BillDetailScreen> {
   }
 
   int _toInt(dynamic v) => _toDouble(v).round();
+
+  String _pctLabel(double v) {
+    final r = v.roundToDouble();
+    return (v - r).abs() < 0.05 ? r.round().toString() : v.toStringAsFixed(1);
+  }
 
   /// Petakan data model ke model tampilan rincian.
   _BillDetail? _loadDetail(String? myName) {
@@ -375,13 +381,18 @@ class _BillDetailScreenState extends State<BillDetailScreen> {
       itemsSum += lineTotal;
       totalUnits += safeQty;
 
-      final itemName = (rawItem['judul'] ??
+      final itemName = (rawItem['name'] ??
+              rawItem['judul'] ??
               rawItem['nama'] ??
               rawItem['menu'] ??
               'Item Pesanan')
           .toString();
-      final buyer =
-          (rawItem['pemesan'] ?? rawItem['catatan'] ?? '').toString().trim();
+      final buyer = (rawItem['person'] ??
+              rawItem['pemesan'] ??
+              rawItem['catatan'] ??
+              '')
+          .toString()
+          .trim();
       final unitLabel = unitPrice > 0 ? '@ ${_rp(unitPrice.round())}' : '';
       final noteParts = <String>[
         if (unitLabel.isNotEmpty) unitLabel,
@@ -407,11 +418,11 @@ class _BillDetailScreenState extends State<BillDetailScreen> {
     final charges = <_Charge>[];
     if (bill.persentasePajak > 0) {
       final taxVal = (subtotal * (bill.persentasePajak / 100)).round();
-      charges.add(_Charge('Pajak (${bill.persentasePajak}%)', taxVal));
+      charges.add(_Charge('Pajak (${_pctLabel(bill.persentasePajak)}%)', taxVal));
     }
     if (bill.persentaseLayanan > 0) {
       final svcVal = (subtotal * (bill.persentaseLayanan / 100)).round();
-      charges.add(_Charge('Layanan (${bill.persentaseLayanan}%)', svcVal));
+      charges.add(_Charge('Layanan (${_pctLabel(bill.persentaseLayanan)}%)', svcVal));
     }
     if (bill.voucher != 0) {
       charges.add(_Charge('Voucher / Diskon', -bill.voucher.abs().round()));
