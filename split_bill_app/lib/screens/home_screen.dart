@@ -146,7 +146,11 @@ class _HomeScreenState extends State<HomeScreen> {
     return Scaffold(
       backgroundColor: isDark ? cs.surface : const Color(0xFFFAFAFF),
       bottomNavigationBar: _BottomNav(
-        onHistory: () => setState(() => _filter = _Filter.lunas),
+        onHistory: () async {
+          await Navigator.pushNamed(context, AppRoutes.history);
+          if (!mounted) return;
+          await _refreshBills();
+        },
       ),
       body: SafeArea(
         child: RefreshIndicator(

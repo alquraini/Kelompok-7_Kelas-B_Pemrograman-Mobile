@@ -295,7 +295,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
       backgroundColor: isDark ? cs.surface : const Color(0xFFFAFAFF),
       bottomNavigationBar: _BottomNav(
         onHome: () => Navigator.maybePop(context),
-        onHistory: () => Navigator.maybePop(context),
+        onHistory: () =>
+            Navigator.pushReplacementNamed(context, AppRoutes.history),
       ),
       body: SafeArea(
         child: ListView(
