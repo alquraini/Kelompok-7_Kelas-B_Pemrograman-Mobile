@@ -446,27 +446,30 @@ class _HistoryScreenState extends State<HistoryScreen> {
                       onFilter: _openSortSheet,
                     ),
                     const SizedBox(height: 14),
-                    Wrap(
-                      spacing: 10,
-                      runSpacing: 10,
-                      crossAxisAlignment: WrapCrossAlignment.center,
+                    Row(
                       children: [
-                        _PeriodChip(
-                          label: 'Bulan Ini (${_monthShort(now)})',
-                          icon: Icons.calendar_today_outlined,
-                          selected: _period == _Period.bulanIni,
-                          onTap: () => setState(() {
-                            _period = _period == _Period.bulanIni
-                                ? _Period.semua
-                                : _Period.bulanIni;
-                          }),
+                        Flexible(
+                          child: _PeriodChip(
+                            label: 'Bulan Ini (${_monthShort(now)})',
+                            icon: Icons.calendar_today_outlined,
+                            selected: _period == _Period.bulanIni,
+                            onTap: () => setState(() {
+                              _period = _period == _Period.bulanIni
+                                  ? _Period.semua
+                                  : _Period.bulanIni;
+                            }),
+                          ),
                         ),
-                        _PeriodChip(
-                          label: _rangeLabel,
-                          trailing: Icons.arrow_drop_down,
-                          selected: _period == _Period.rentang,
-                          onTap: _pickRange,
+                        const SizedBox(width: 8),
+                        Flexible(
+                          child: _PeriodChip(
+                            label: _rangeLabel,
+                            trailing: Icons.arrow_drop_down,
+                            selected: _period == _Period.rentang,
+                            onTap: _pickRange,
+                          ),
                         ),
+                        const SizedBox(width: 8),
                         _SortButton(
                           ascending: _sort == _Sort.terlama,
                           onTap: _toggleDateSort,
@@ -593,24 +596,28 @@ class _PeriodChip extends StatelessWidget {
         borderRadius: BorderRadius.circular(999),
         onTap: onTap,
         child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
               if (icon != null) ...[
-                Icon(icon, size: 18, color: fg),
-                const SizedBox(width: 8),
+                Icon(icon, size: 16, color: fg),
+                const SizedBox(width: 6),
               ],
-              Text(
-                label,
-                style: theme.textTheme.bodyMedium?.copyWith(
-                  fontWeight: FontWeight.w500,
-                  color: fg,
+              Flexible(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    fontWeight: FontWeight.w500,
+                    color: fg,
+                  ),
                 ),
               ),
               if (trailing != null) ...[
                 const SizedBox(width: 2),
-                Icon(trailing, size: 20, color: fg),
+                Icon(trailing, size: 18, color: fg),
               ],
             ],
           ),
