@@ -63,18 +63,18 @@ class ShareService {
         serviceShare ?? (estimatedBase * (bill.persentaseLayanan / 100));
 
     buffer.writeln('*NOTA TAGIHAN INDIVIDU*');
-    buffer.writeln('====================================');
+    buffer.writeln('====================');
     buffer.writeln('Tagihan       : ${bill.judul}');
     buffer.writeln('Tanggal       : ${_formatDate(bill.tanggal)}');
     buffer.writeln('Peserta       : ${participant.nama}');
-    buffer.writeln('------------------------------------');
+    buffer.writeln('--------------------');
 
     if (items.isNotEmpty) {
       buffer.writeln('*RINCIAN PESANAN*');
       for (final item in items) {
         buffer.writeln('- ${item.name} : ${_formatCurrency(item.price)}');
       }
-      buffer.writeln('------------------------------------');
+      buffer.writeln('--------------------');
     } else {
       buffer.writeln('Porsi Pesanan : ${_formatCurrency(estimatedBase)}');
     }
@@ -95,17 +95,17 @@ class ShareService {
       buffer.writeln('Diskon        : -${_formatCurrency(discountShare)}');
     }
 
-    buffer.writeln('------------------------------------');
+    buffer.writeln('--------------------');
     buffer.writeln('*TOTAL BAYAR   : ${_formatCurrency(participant.nominal)}*');
     buffer.writeln('Status        : $status');
 
     if (paymentAccountInfo != null && paymentAccountInfo.trim().isNotEmpty) {
-      buffer.writeln('------------------------------------');
+      buffer.writeln('--------------------');
       buffer.writeln('*TUJUAN TRANSFER*');
       buffer.writeln(paymentAccountInfo.trim());
     }
 
-    buffer.writeln('====================================');
+    buffer.writeln('====================');
     if (participant.isPaid) {
       buffer.writeln('Terima kasih, pembayaran Anda telah tercatat lunas.');
     } else {
@@ -149,11 +149,11 @@ class ShareService {
         totalMultiplier > 0 ? (bill.total / totalMultiplier) : bill.total;
 
     buffer.writeln('*NOTA PEMBAGIAN TAGIHAN*');
-    buffer.writeln('====================================');
+    buffer.writeln('====================');
     buffer.writeln('Judul Tagihan : ${bill.judul}');
     buffer.writeln('Tanggal       : ${_formatDate(bill.tanggal)}');
     buffer.writeln('Status        : ${bill.isLunas ? 'LUNAS' : 'BELUM LUNAS'}');
-    buffer.writeln('------------------------------------');
+    buffer.writeln('--------------------');
     buffer.writeln('*RINCIAN PESERTA & PESANAN*');
 
     for (var i = 0; i < bill.peserta.length; i++) {
@@ -169,7 +169,7 @@ class ShareService {
       }
     }
 
-    buffer.writeln('------------------------------------');
+    buffer.writeln('--------------------');
     buffer.writeln('*RINGKASAN BIAYA*');
     buffer.writeln('Subtotal      : ${_formatCurrency(subtotal)}');
 
@@ -190,12 +190,12 @@ class ShareService {
     buffer.writeln('*TOTAL TAGIHAN : ${_formatCurrency(bill.total)}*');
 
     if (paymentAccountInfo != null && paymentAccountInfo.trim().isNotEmpty) {
-      buffer.writeln('------------------------------------');
+      buffer.writeln('--------------------');
       buffer.writeln('*TUJUAN TRANSFER*');
       buffer.writeln(paymentAccountInfo.trim());
     }
 
-    buffer.writeln('====================================');
+    buffer.writeln('====================');
     if (bill.isLunas) {
       buffer.writeln(
         'Seluruh kewajiban pembayaran pada tagihan ini telah diselesaikan.',
