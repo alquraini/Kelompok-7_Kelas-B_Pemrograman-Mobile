@@ -5,7 +5,6 @@ import '../core/constants/app_assets.dart';
 import '../core/theme/app_theme.dart';
 import '../providers/app_routes.dart';
 import '../providers/auth_provider.dart';
-import '../services/preferences_service.dart';
 
 /// Satu metode pembayaran (e-wallet atau rekening bank).
 class _Account {
@@ -58,9 +57,9 @@ bool _isBank(String name) {
 }
 
 OutlineInputBorder _noBorder(double r) => OutlineInputBorder(
-      borderRadius: BorderRadius.circular(r),
-      borderSide: BorderSide.none,
-    );
+  borderRadius: BorderRadius.circular(r),
+  borderSide: BorderSide.none,
+);
 
 InputDecoration _fieldDec({
   required Color fill,
@@ -87,8 +86,6 @@ class ProfileScreen extends StatefulWidget {
 
 class _ProfileScreenState extends State<ProfileScreen> {
   int? _editing;
-  static const List<String> _currencies = ['USD', 'SGD', 'EUR', 'JPY'];
-  String _selectedCurrency = 'USD';
 
   final _editType = TextEditingController();
   final _editNumber = TextEditingController();
@@ -98,38 +95,23 @@ class _ProfileScreenState extends State<ProfileScreen> {
   @override
   void initState() {
     super.initState();
-    _loadCurrency();
     Future.microtask(() {
       if (!mounted) return;
       context.read<AuthProvider>().loadPaymentAccounts();
     });
   }
 
-  Future<void> _loadCurrency() async {
-    final saved = await PreferencesService.instance.getBaseCurrency();
-    if (!mounted) return;
-    setState(() {
-      _selectedCurrency = _currencies.contains(saved) ? saved : 'USD';
-    });
-  }
-
-  Future<void> _onCurrencyChanged(String? value) async {
-    if (value == null) return;
-    setState(() => _selectedCurrency = value);
-    await PreferencesService.instance.setBaseCurrency(value);
-  }
-
   List<_Account> _mapAccounts(AuthProvider auth) {
     return auth.paymentAccounts
         .map(
           (map) => _Account(
-            id: (map['id'] ?? '').toString(),
-            type: (map['label'] ?? '').toString(),
-            number: (map['nomorAkun'] ?? '').toString(),
-            owner: (map['atasNama'] ?? '').toString(),
-            isDefault: map['isDefault'] == true,
-          ),
-        )
+        id: (map['id'] ?? '').toString(),
+        type: (map['label'] ?? '').toString(),
+        number: (map['nomorAkun'] ?? '').toString(),
+        owner: (map['atasNama'] ?? '').toString(),
+        isDefault: map['isDefault'] == true,
+      ),
+    )
         .toList();
   }
 
@@ -207,8 +189,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
   bool get _editValid =>
       _editType.text.trim().isNotEmpty &&
-      _editNumber.text.trim().isNotEmpty &&
-      _editOwner.text.trim().isNotEmpty;
+          _editNumber.text.trim().isNotEmpty &&
+          _editOwner.text.trim().isNotEmpty;
 
   Future<void> _saveEdit(AuthProvider auth, List<_Account> accounts) async {
     final i = _editing;
@@ -232,7 +214,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
     }
   }
 
-  Future<void> _removeAccount(AuthProvider auth, List<_Account> accounts, int i) async {
+  Future<void> _removeAccount(
+      AuthProvider auth, List<_Account> accounts, int i) async {
     if (i < 0 || i >= accounts.length) return;
     final target = accounts[i];
     final ok = await auth.deletePaymentAccount(target.id);
@@ -307,8 +290,6 @@ class _ProfileScreenState extends State<ProfileScreen> {
             _buildProfileCard(auth),
             const SizedBox(height: 20),
             _buildQrisCard(),
-            const SizedBox(height: 20),
-            _buildCurrencyCard(),
             const SizedBox(height: 28),
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -492,10 +473,10 @@ class _ProfileScreenState extends State<ProfileScreen> {
                       ),
                       child: image == null
                           ? Icon(
-                              Icons.qr_code_2,
-                              size: 96,
-                              color: muted.withValues(alpha: 0.5),
-                            )
+                        Icons.qr_code_2,
+                        size: 96,
+                        color: muted.withValues(alpha: 0.5),
+                      )
                           : null,
                     ),
                     if (image != null)
@@ -554,78 +535,11 @@ class _ProfileScreenState extends State<ProfileScreen> {
     );
   }
 
-  Widget _buildCurrencyCard() {
-    final theme = Theme.of(context);
-    final text = theme.textTheme;
-    final extra = theme.extension<SplitInColors>()!;
-    final muted = theme.colorScheme.onSurface.withValues(alpha: 0.65);
-
-    return _CardShell(
-      padding: 20,
-      radius: 28,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            children: [
-              Container(
-                width: 44,
-                height: 44,
-                alignment: Alignment.center,
-                decoration: BoxDecoration(
-                  color: extra.inputFill,
-                  shape: BoxShape.circle,
-                ),
-                child: const Icon(Icons.currency_exchange, size: 22),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'Mata Uang Dasar',
-                      style: text.titleMedium?.copyWith(fontSize: 18),
-                    ),
-                    Text(
-                      'Mata uang acuan aplikasi',
-                      style: text.bodySmall?.copyWith(color: muted),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 14),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            decoration: BoxDecoration(
-              color: extra.inputFill,
-              borderRadius: BorderRadius.circular(16),
-            ),
-            child: DropdownButtonHideUnderline(
-              child: DropdownButton<String>(
-                isExpanded: true,
-                value: _selectedCurrency,
-                borderRadius: BorderRadius.circular(16),
-                items: [
-                  for (final c in _currencies)
-                    DropdownMenuItem(value: c, child: Text(c)),
-                ],
-                onChanged: _onCurrencyChanged,
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
   Widget _buildAccountCard(
-    AuthProvider auth,
-    List<_Account> accounts,
-    int i,
-  ) {
+      AuthProvider auth,
+      List<_Account> accounts,
+      int i,
+      ) {
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
     final text = theme.textTheme;
@@ -710,7 +624,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 tooltip: 'Ubah',
                 dark: editing,
                 onTap: () =>
-                    editing ? _cancelEdit() : _startEdit(i, accounts),
+                editing ? _cancelEdit() : _startEdit(i, accounts),
               ),
             ],
           ),
@@ -797,7 +711,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 const SizedBox(width: 4),
                 FilledButton.icon(
                   onPressed:
-                      _editValid ? () => _saveEdit(auth, accounts) : null,
+                  _editValid ? () => _saveEdit(auth, accounts) : null,
                   icon: const Icon(Icons.check, size: 18),
                   label: const Text('Simpan'),
                   style: FilledButton.styleFrom(
@@ -1053,7 +967,7 @@ class _LabeledField extends StatelessWidget {
           keyboardType: keyboardType,
           inputFormatters: inputFormatters,
           textCapitalization:
-              capitalize ? TextCapitalization.words : TextCapitalization.none,
+          capitalize ? TextCapitalization.words : TextCapitalization.none,
           style: theme.textTheme.bodyMedium
               ?.copyWith(fontWeight: FontWeight.w600),
           decoration: _fieldDec(fill: extra.inputFill),
@@ -1200,8 +1114,8 @@ class _AddAccountDialogState extends State<_AddAccountDialog> {
 
   bool get _valid =>
       _type.text.trim().isNotEmpty &&
-      _number.text.trim().isNotEmpty &&
-      _owner.text.trim().isNotEmpty;
+          _number.text.trim().isNotEmpty &&
+          _owner.text.trim().isNotEmpty;
 
   void _submit() {
     if (!_valid) return;

@@ -5,16 +5,12 @@ class AppInitialPreferences {
   final bool isLoggedIn;
   final String? userId;
   final String? userEmail;
-  final String baseCurrency;
-  final String targetCurrency;
 
   const AppInitialPreferences({
     required this.isDarkMode,
     required this.isLoggedIn,
     this.userId,
     this.userEmail,
-    this.baseCurrency = 'USD',
-    this.targetCurrency = 'IDR',
   });
 }
 
@@ -26,13 +22,6 @@ class PreferencesService {
   static const String _keyIsLoggedIn = 'pref_is_logged_in';
   static const String _keyUserId = 'pref_user_id';
   static const String _keyUserEmail = 'pref_user_email';
-  static const String _keyBaseCurrency = 'pref_base_currency';
-  static const String _keyTargetCurrency = 'pref_target_currency';
-
-  String _sanitizeCurrency(String? raw, String fallback) {
-    final clean = raw?.trim().toUpperCase() ?? '';
-    return clean.isNotEmpty ? clean : fallback;
-  }
 
   Future<void> setDarkMode(bool value) async {
     try {
@@ -47,41 +36,6 @@ class PreferencesService {
       return prefs.getBool(_keyDarkMode) ?? false;
     } catch (_) {
       return false;
-    }
-  }
-
-  Future<void> setBaseCurrency(String currency) async {
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setString(_keyBaseCurrency, _sanitizeCurrency(currency, 'USD'));
-    } catch (_) {}
-  }
-
-  Future<String> getBaseCurrency() async {
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      return _sanitizeCurrency(prefs.getString(_keyBaseCurrency), 'USD');
-    } catch (_) {
-      return 'USD';
-    }
-  }
-
-  Future<void> setTargetCurrency(String currency) async {
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setString(
-        _keyTargetCurrency,
-        _sanitizeCurrency(currency, 'IDR'),
-      );
-    } catch (_) {}
-  }
-
-  Future<String> getTargetCurrency() async {
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      return _sanitizeCurrency(prefs.getString(_keyTargetCurrency), 'IDR');
-    } catch (_) {
-      return 'IDR';
     }
   }
 
@@ -159,16 +113,11 @@ class PreferencesService {
         isLoggedIn: prefs.getBool(_keyIsLoggedIn) ?? false,
         userId: (rawUid != null && rawUid.isNotEmpty) ? rawUid : null,
         userEmail: (rawEmail != null && rawEmail.isNotEmpty) ? rawEmail : null,
-        baseCurrency: _sanitizeCurrency(prefs.getString(_keyBaseCurrency), 'USD'),
-        targetCurrency:
-            _sanitizeCurrency(prefs.getString(_keyTargetCurrency), 'IDR'),
       );
     } catch (_) {
       return const AppInitialPreferences(
         isDarkMode: false,
         isLoggedIn: false,
-        baseCurrency: 'USD',
-        targetCurrency: 'IDR',
       );
     }
   }
