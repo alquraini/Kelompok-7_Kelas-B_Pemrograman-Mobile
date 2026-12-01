@@ -9,6 +9,7 @@ import 'screens/home_screen.dart';
 import 'screens/auth_screen.dart';
 import 'screens/create_bill_screen.dart';
 import 'screens/bill_detail_screen.dart';
+import 'screens/split_result_screen.dart';
 import 'screens/profile_screen.dart';
 import 'screens/history_screen.dart';
 import 'services/preferences_service.dart';
@@ -46,6 +47,7 @@ class SplitBillApp extends StatelessWidget {
           AppRoutes.home: (context) => const HomeScreen(),
           AppRoutes.createBill: (context) => const CreateBillScreen(),
           AppRoutes.billDetail: (context) => const BillDetailScreen(),
+          AppRoutes.splitResult: (context) => const SplitResultScreen(),
           AppRoutes.profile: (context) => const ProfileScreen(),
           AppRoutes.history: (context) => const HistoryScreen(),
         },
