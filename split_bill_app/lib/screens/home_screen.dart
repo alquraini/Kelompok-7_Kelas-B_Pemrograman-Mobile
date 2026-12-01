@@ -172,7 +172,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     if (!mounted) return;
                   }
                   await _refreshBills();
-      },
+                },
               ),
               const SizedBox(height: 28),
               Row(
@@ -235,15 +235,11 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 }
 
-/// Avatar, sapaan, dan lonceng notifikasi.
+/// Avatar dan sapaan pengguna.
 class _Header extends StatelessWidget {
-  const _Header({
-    this.name,
-    this.hasUnreadNotification = false,
-  });
+  const _Header({this.name});
 
   final String? name;
-  final bool hasUnreadNotification;
 
   @override
   Widget build(BuildContext context) {
@@ -276,33 +272,6 @@ class _Header extends StatelessWidget {
               ),
             ],
           ),
-        ),
-        Stack(
-          children: [
-            Container(
-              width: 56,
-              height: 56,
-              alignment: Alignment.center,
-              decoration: BoxDecoration(
-                color: extra.inputFill,
-                shape: BoxShape.circle,
-              ),
-              child: const Icon(Icons.notifications_none),
-            ),
-            if (hasUnreadNotification)
-              Positioned(
-                top: 14,
-                right: 15,
-                child: Container(
-                  width: 10,
-                  height: 10,
-                  decoration: BoxDecoration(
-                    color: cs.error,
-                    shape: BoxShape.circle,
-                  ),
-                ),
-              ),
-          ],
         ),
       ],
     );
