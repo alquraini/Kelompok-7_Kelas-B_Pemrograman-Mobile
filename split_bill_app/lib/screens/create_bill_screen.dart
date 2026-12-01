@@ -8,8 +8,8 @@ import '../providers/app_routes.dart';
 import '../services/sync_service.dart';
 
 // Nilai awal dari mockup. Ubah kalau kebijakan tim beda.
-const _defaultTaxPct = 10; // Pajak Resto (PB1)
-const _defaultServicePct = 5; // Service Charge
+const _defaultTaxPct = 0; // Pajak Resto (PB1)
+const _defaultServicePct = 0; // Service Charge
 
 String _rp(int v) {
   final s = v

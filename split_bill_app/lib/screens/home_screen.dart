@@ -158,27 +158,21 @@ class _HomeScreenState extends State<HomeScreen> {
           child: ListView(
             padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
             children: [
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Text('Dashboard Split Bill', style: text.headlineSmall),
-                  IconButton(
-                    icon: const Icon(Icons.refresh),
-                    tooltip: 'Muat ulang tagihan',
-                    onPressed: billProvider.isLoading ? null : _refreshBills,
-                  ),
-                ],
-              ),
+              Text('Dashboard Split Bill', style: text.headlineSmall),
               const SizedBox(height: 20),
               _Header(name: _displayName(auth)),
               const SizedBox(height: 20),
               _HeroCard(
                 onTap: () async {
                   final navigator = Navigator.of(context);
-                  await navigator.pushNamed(AppRoutes.createBill);
+                  final billId = await navigator.pushNamed(AppRoutes.createBill);
                   if (!mounted) return;
+                  if (billId is String && billId.isNotEmpty) {
+                    await navigator.pushNamed(AppRoutes.splitResult, arguments: billId);
+                    if (!mounted) return;
+                  }
                   await _refreshBills();
-                },
+      },
               ),
               const SizedBox(height: 28),
               Row(
@@ -243,9 +237,13 @@ class _HomeScreenState extends State<HomeScreen> {
 
 /// Avatar, sapaan, dan lonceng notifikasi.
 class _Header extends StatelessWidget {
-  const _Header({this.name});
+  const _Header({
+    this.name,
+    this.hasUnreadNotification = false,
+  });
 
   final String? name;
+  final bool hasUnreadNotification;
 
   @override
   Widget build(BuildContext context) {
@@ -291,18 +289,19 @@ class _Header extends StatelessWidget {
               ),
               child: const Icon(Icons.notifications_none),
             ),
-            Positioned(
-              top: 14,
-              right: 15,
-              child: Container(
-                width: 10,
-                height: 10,
-                decoration: BoxDecoration(
-                  color: cs.error,
-                  shape: BoxShape.circle,
+            if (hasUnreadNotification)
+              Positioned(
+                top: 14,
+                right: 15,
+                child: Container(
+                  width: 10,
+                  height: 10,
+                  decoration: BoxDecoration(
+                    color: cs.error,
+                    shape: BoxShape.circle,
+                  ),
                 ),
               ),
-            ),
           ],
         ),
       ],

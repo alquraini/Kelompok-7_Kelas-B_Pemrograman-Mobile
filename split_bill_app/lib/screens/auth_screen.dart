@@ -67,17 +67,40 @@ class _AuthScreenState extends State<AuthScreen> {
       final email = _emailCtrl.text.trim();
       final password = _passCtrl.text;
 
-      final success = _isLogin
-          ? await auth.login(email: email, password: password)
-          : await auth.register(email: email, password: password);
-
-      if (!mounted) return;
-      if (success) {
-        Navigator.pushReplacementNamed(context, AppRoutes.home);
+      if (_isLogin) {
+        final success = await auth.login(email: email, password: password);
+        if (!mounted) return;
+        if (success) {
+          Navigator.pushReplacementNamed(context, AppRoutes.home);
+        } else {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(auth.errorMessage ?? 'Login gagal')),
+          );
+        }
       } else {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(auth.errorMessage ?? 'Autentikasi gagal')),
+        final success = await auth.register(
+          email: email,
+          password: password,
+          nama: _nameCtrl.text.trim(),
         );
+        if (!mounted) return;
+        if (success) {
+          await auth.logout();
+          if (!mounted) return;
+          _passCtrl.clear();
+          setState(() => _isLogin = true);
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text(
+                'Pendaftaran berhasil! Silakan masuk dengan akun Anda!',
+              ),
+            ),
+          );
+        } else {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(auth.errorMessage ?? 'Pendaftaran gagal')),
+          );
+        }
       }
     } catch (e) {
       if (!mounted) return;

@@ -143,7 +143,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
   final _searchCtrl = TextEditingController();
 
   _Status _status = _Status.semua;
-  _Period _period = _Period.bulanIni;
+  _Period _period = _Period.semua;
   DateTimeRange? _range;
   _Sort _sort = _Sort.terbaru;
 
@@ -823,25 +823,27 @@ class _SummaryCard extends StatelessWidget {
                     ],
                   ),
                   const SizedBox(height: 18),
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Expanded(
-                        child: _MiniStat(
-                          label: 'Bagian Kamu',
-                          value: _rp(summary.yourShare),
-                          caption: yourLine,
+                  IntrinsicHeight(
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Expanded(
+                          child: _MiniStat(
+                            label: 'Bagian Kamu',
+                            value: _rp(summary.yourShare),
+                            caption: yourLine,
+                          ),
                         ),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: _MiniStat(
-                          label: 'Sudah Dibayar Teman',
-                          value: _rp(summary.friendsPaidAmount),
-                          caption: friendsLine,
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: _MiniStat(
+                            label: 'Sudah Dibayar Teman',
+                            value: _rp(summary.friendsPaidAmount),
+                            caption: friendsLine,
+                          ),
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
                 ],
               ),
