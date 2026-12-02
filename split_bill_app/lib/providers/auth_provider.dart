@@ -1,6 +1,8 @@
 import 'dart:convert';
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
-import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../services/firebase_service.dart';
 
@@ -12,6 +14,8 @@ class AuthProvider extends ChangeNotifier {
   String? _errorMessage;
   String? _customName;
   String? _phoneNumber;
+  String? _qrisBase64;
+  String? _photoBase64;
   List<dynamic> _paymentAccounts = [];
 
   AuthProvider() {
@@ -42,8 +46,30 @@ class AuthProvider extends ChangeNotifier {
   }
 
   String? get phoneNumber => _phoneNumber;
+  String? get qrisBase64 => _qrisBase64;
+  String? get photoBase64 => _photoBase64;
   List<dynamic> get paymentAccounts => List.unmodifiable(_paymentAccounts);
   String? get errorMessage => _errorMessage;
+
+  ImageProvider? get qrisImage {
+    final raw = _qrisBase64?.trim();
+    if (raw == null || raw.isEmpty) return null;
+    try {
+      return MemoryImage(base64Decode(raw));
+    } catch (_) {
+      return null;
+    }
+  }
+
+  ImageProvider? get profileImage {
+    final raw = _photoBase64?.trim();
+    if (raw == null || raw.isEmpty) return null;
+    try {
+      return MemoryImage(base64Decode(raw));
+    } catch (_) {
+      return null;
+    }
+  }
 
   Map<String, dynamic>? get defaultPaymentAccount {
     for (final acc in _paymentAccounts) {
@@ -59,10 +85,14 @@ class AuthProvider extends ChangeNotifier {
 
   String _profileKey(String uid) => 'profile_$uid';
   String _accountsKey(String uid) => 'accounts_$uid';
+  String _qrisKey(String uid) => 'qris_$uid';
+  String _photoKey(String uid) => 'photo_$uid';
 
   Future<void> _loadUserExtras(String? uid) async {
     _customName = null;
     _phoneNumber = null;
+    _qrisBase64 = null;
+    _photoBase64 = null;
     _paymentAccounts = [];
 
     if (uid == null || uid.isEmpty) {
@@ -83,10 +113,153 @@ class AuthProvider extends ChangeNotifier {
         }
       }
 
+      final localQris = prefs.getString(_qrisKey(uid));
+      final localPhoto = prefs.getString(_photoKey(uid));
+
+      if (localQris != null && localQris.isNotEmpty) {
+        _qrisBase64 = localQris;
+      }
+      if (localPhoto != null && localPhoto.isNotEmpty) {
+        _photoBase64 = localPhoto;
+      }
+
+      if ((_qrisBase64 == null || _qrisBase64!.isEmpty) ||
+          (_photoBase64 == null || _photoBase64!.isEmpty)) {
+        try {
+          final doc = await FirebaseFirestore.instance
+              .collection('users')
+              .doc(uid)
+              .get();
+          final data = doc.data();
+          if (data != null) {
+            final remoteQris = data['qrisBase64']?.toString().trim();
+            if ((_qrisBase64 == null || _qrisBase64!.isEmpty) &&
+                remoteQris != null &&
+                remoteQris.isNotEmpty) {
+              _qrisBase64 = remoteQris;
+              await prefs.setString(_qrisKey(uid), remoteQris);
+            }
+
+            final remotePhoto = data['photoBase64']?.toString().trim();
+            if ((_photoBase64 == null || _photoBase64!.isEmpty) &&
+                remotePhoto != null &&
+                remotePhoto.isNotEmpty) {
+              _photoBase64 = remotePhoto;
+              await prefs.setString(_photoKey(uid), remotePhoto);
+            }
+          }
+        } catch (_) {}
+      }
+
       await loadPaymentAccounts(userId: uid);
     } catch (_) {}
 
     notifyListeners();
+  }
+
+  Future<bool> pickAndSaveQris() async {
+    final uid = _user?.uid;
+    if (uid == null || uid.isEmpty) {
+      _errorMessage = 'Pengguna belum login.';
+      notifyListeners();
+      return false;
+    }
+
+    try {
+      final picker = ImagePicker();
+      final picked = await picker.pickImage(
+        source: ImageSource.gallery,
+        maxWidth: 720,
+        maxHeight: 720,
+        imageQuality: 75,
+      );
+      if (picked == null) return false;
+
+      _setLoading(true);
+      _errorMessage = null;
+
+      final bytes = await picked.readAsBytes();
+      final encoded = base64Encode(bytes);
+
+      // Batas dokumen Firestore adalah 1 MB (~1.048.576 byte)
+      if (encoded.length > 900000) {
+        _errorMessage =
+        'Ukuran gambar terlalu besar, pilih gambar yang lebih kecil.';
+        _setLoading(false);
+        return false;
+      }
+
+      _qrisBase64 = encoded;
+
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_qrisKey(uid), encoded);
+
+      try {
+        await FirebaseFirestore.instance.collection('users').doc(uid).set(
+          {'qrisBase64': encoded},
+          SetOptions(merge: true),
+        );
+      } catch (_) {}
+
+      _setLoading(false);
+      return true;
+    } catch (e) {
+      _errorMessage = 'Gagal mengunggah QRIS: $e';
+      _setLoading(false);
+      return false;
+    }
+  }
+
+  Future<bool> pickAndSaveProfilePhoto() async {
+    final uid = _user?.uid;
+    if (uid == null || uid.isEmpty) {
+      _errorMessage = 'Pengguna belum login.';
+      notifyListeners();
+      return false;
+    }
+
+    try {
+      final picker = ImagePicker();
+      final picked = await picker.pickImage(
+        source: ImageSource.gallery,
+        maxWidth: 512,
+        maxHeight: 512,
+        imageQuality: 75,
+      );
+      if (picked == null) return false;
+
+      _setLoading(true);
+      _errorMessage = null;
+
+      final bytes = await picked.readAsBytes();
+      final encoded = base64Encode(bytes);
+
+      if (encoded.length > 900000) {
+        _errorMessage =
+        'Ukuran gambar terlalu besar, pilih gambar yang lebih kecil.';
+        _setLoading(false);
+        return false;
+      }
+
+      _photoBase64 = encoded;
+
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_photoKey(uid), encoded);
+
+      try {
+        await FirebaseFirestore.instance.collection('users').doc(uid).set(
+          {'photoBase64': encoded},
+          SetOptions(merge: true),
+        );
+      } catch (_) {}
+
+      _setLoading(false);
+      return true;
+    } catch (e) {
+      _errorMessage = 'Gagal mengunggah foto profil: $e';
+      _setLoading(false);
+      return false;
+    }
   }
 
   Future<bool> updateProfile({
@@ -161,11 +334,11 @@ class AuthProvider extends ChangeNotifier {
               'id': (item['id'] ?? '').toString(),
               'label': (item['label'] ?? '').toString(),
               'nomorAkun':
-                  (item['nomorAkun'] ?? item['nomor_akun'] ?? '').toString(),
+              (item['nomorAkun'] ?? item['nomor_akun'] ?? '').toString(),
               'atasNama':
-                  (item['atasNama'] ?? item['atas_nama'] ?? '').toString(),
+              (item['atasNama'] ?? item['atas_nama'] ?? '').toString(),
               'isDefault':
-                  item['isDefault'] == true || item['is_default'] == true,
+              item['isDefault'] == true || item['is_default'] == true,
             });
           }
         }
@@ -406,6 +579,8 @@ class AuthProvider extends ChangeNotifier {
       _user = null;
       _customName = null;
       _phoneNumber = null;
+      _qrisBase64 = null;
+      _photoBase64 = null;
       _paymentAccounts = [];
     } catch (e) {
       _errorMessage = e.toString().replaceFirst('Exception: ', '');

@@ -115,7 +115,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
         .toList();
   }
 
-  ImageProvider? get _qrImage => null;
+  ImageProvider? get _qrImage => context.watch<AuthProvider>().qrisImage;
 
   @override
   void dispose() {
@@ -333,6 +333,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
     final name = auth.userName;
     final phone = auth.phoneNumber;
     final email = auth.userEmail;
+    final profileImg = auth.profileImage;
     final subtitleParts = <String>[
       if (phone != null && phone.trim().isNotEmpty) phone.trim(),
       if (email != null && email.trim().isNotEmpty) email.trim(),
@@ -344,17 +345,28 @@ class _ProfileScreenState extends State<ProfileScreen> {
       child: Row(
         children: [
           GestureDetector(
-            onTap: () => _toast('Fitur unggah foto profil segera hadir.'),
+            onTap: () async {
+              final ok = await auth.pickAndSaveProfilePhoto();
+              if (!mounted) return;
+              if (ok) {
+                _toast('Foto profil berhasil diperbarui');
+              } else if (auth.errorMessage != null) {
+                _toast(auth.errorMessage!);
+              }
+            },
             child: Stack(
               children: [
                 CircleAvatar(
                   radius: 38,
                   backgroundColor: extra.inputFill,
-                  child: Icon(
+                  backgroundImage: profileImg,
+                  child: profileImg == null
+                      ? Icon(
                     Icons.person_outline,
                     size: 36,
                     color: cs.onSurface,
-                  ),
+                  )
+                      : null,
                 ),
                 Positioned(
                   right: 0,
@@ -515,10 +527,15 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 ),
                 const SizedBox(height: 16),
                 FilledButton.icon(
-                  onPressed: () {
-                    _toast(
-                      'Unggah QRIS memerlukan paket image_picker & Firebase Storage.',
-                    );
+                  onPressed: () async {
+                    final auth = context.read<AuthProvider>();
+                    final ok = await auth.pickAndSaveQris();
+                    if (!mounted) return;
+                    if (ok) {
+                      _toast('Foto QRIS berhasil disimpan');
+                    } else if (auth.errorMessage != null) {
+                      _toast(auth.errorMessage!);
+                    }
                   },
                   icon: const Icon(Icons.camera_alt_outlined, size: 20),
                   label: const Text('Unggah / Ganti Foto QR'),
