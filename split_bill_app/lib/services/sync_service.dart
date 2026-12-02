@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'package:flutter/foundation.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'local_db_service.dart';
@@ -113,6 +114,33 @@ class SyncService {
       return const [];
     }
 
+    if (kIsWeb) {
+      try {
+        final snapshot = await _firestore
+            .collection('bills')
+            .where('userId', isEqualTo: uid)
+            .get()
+            .timeout(const Duration(seconds: 6));
+
+        final bills = [];
+        for (final doc in snapshot.docs) {
+          final docId = doc.id.trim();
+          if (docId.isEmpty) continue;
+
+          final rawData = _sanitizeMap(doc.data());
+          rawData.remove('id');
+
+          bills.add(<String, dynamic>{
+            ...rawData,
+            'id': docId,
+            'userId': uid,
+          });
+        }
+        return bills;
+      } catch(_){
+        return const [];
+      }
+    }
     final pendingIds = <String>{};
     final pendingBillsById = <String, Map<String, dynamic>>{};
     final localBillsById = <String, Map<String, dynamic>>{};
@@ -212,26 +240,41 @@ class SyncService {
   /// 2. Simpan perubahan lokal dulu ke SQLite dengan isSynced = false,
   ///    pastikan userId dan id bertipe String terisi sebelum dicoba sync ke Firestore.
   Future<void> saveBillLocalFirst(
-    Map<String, dynamic> billData, {
-    String? userId,
-  }) async {
+      Map<String, dynamic> billData, {
+        String? userId,
+      }) async {
     final uid = _resolveUserId(userId ?? billData['userId']?.toString());
     if (uid == null) {
       throw StateError('Pengguna belum terautentikasi (uid tidak ditemukan).');
     }
 
+    final rawId = billData['id']?.toString().trim();
+    final id = (rawId != null && rawId.isNotEmpty)
+        ? rawId
+        : DateTime.now().millisecondsSinceEpoch.toString();
+
+    final enrichedBill = _sanitizeMap(<String, dynamic>{
+      ...billData,
+      'id': id,
+      'userId': uid,
+    });
+
+    if (kIsWeb) {
+      // Di web tidak memakai SQLite; langsung simpan ke Firestore
+      try {
+        final payload = Map<String, dynamic>.from(enrichedBill)..remove('id');
+        await _firestore
+            .collection('bills')
+            .doc(id)
+            .set(payload, SetOptions(merge: true))
+            .timeout(const Duration(seconds: 6));
+      } catch (e) {
+        throw Exception('Gagal menyimpan tagihan di web: $e');
+      }
+      return;
+    }
+
     try {
-      final rawId = billData['id']?.toString().trim();
-      final id = (rawId != null && rawId.isNotEmpty)
-          ? rawId
-          : DateTime.now().millisecondsSinceEpoch.toString();
-
-      final enrichedBill = _sanitizeMap(<String, dynamic>{
-        ...billData,
-        'id': id,
-        'userId': uid,
-      });
-
       await _localDb.upsertBill(
         id: id,
         dataJson: jsonEncode(enrichedBill),
@@ -253,6 +296,7 @@ class SyncService {
   Future<bool> syncPendingBillsToFirestore({String? userId}) async {
     final uid = _resolveUserId(userId);
     if (uid == null) return false;
+    if (kIsWeb) return true;
 
     var allSucceeded = true;
 

@@ -8,6 +8,8 @@ import '../providers/app_routes.dart';
 import '../providers/auth_provider.dart';
 import '../services/local_db_service.dart';
 import '../services/share_service.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:flutter/foundation.dart';
 
 String _rp(int v) {
   final s = v
@@ -180,7 +182,7 @@ class _SplitResultScreenState extends State<SplitResultScreen> {
 
   /// TODO(backend): isi dari foto QRIS pribadi (image_picker + Firebase
   /// Storage) setelah tersedia di AuthProvider. Sama dengan di Profil.
-  ImageProvider? get _qrisImage => null;
+  ImageProvider? get _qrisImage => context.watch<AuthProvider>().qrisImage;
 
   @override
   void didChangeDependencies() {
@@ -197,7 +199,21 @@ class _SplitResultScreenState extends State<SplitResultScreen> {
     try {
       Map<String, dynamic>? map;
       if (billId != null && billId.trim().isNotEmpty) {
-        map = await LocalDbService.instance.getBillById(billId.trim());
+        final cleanId = billId.trim();
+        if (kIsWeb) {
+          final doc = await FirebaseFirestore.instance
+              .collection('bills')
+              .doc(cleanId)
+              .get();
+          if (doc.exists && doc.data() != null) {
+            map = <String, dynamic>{
+              ...doc.data()!,
+              'id': doc.id,
+            };
+          }
+        } else {
+          map = await LocalDbService.instance.getBillById(cleanId);
+        }
       }
       if (!mounted) return;
       setState(() {
@@ -231,14 +247,45 @@ class _SplitResultScreenState extends State<SplitResultScreen> {
 
     setState(() => _saving.add(x.p.id));
     try {
-      final updated =
-          await LocalDbService.instance.saveParticipantStatusLocalFirst(
-        billId: bill.id,
-        participantId: x.p.id,
-        targetPaid: value,
-        metodeBayar: x.p.metodeBayar.isNotEmpty ? x.p.metodeBayar : 'Cash',
-        waktuBayar: value ? DateTime.now().toIso8601String() : null,
-      );
+      BillModel updated;
+      if (kIsWeb) {
+        final paidAtIso = value ? DateTime.now().toIso8601String() : null;
+        final updatedParticipants = bill.peserta.map((p) {
+          if (p.id == x.p.id) {
+            return p.copyWith(
+              isPaid: value,
+              metodeBayar: p.metodeBayar.isNotEmpty ? p.metodeBayar : 'Cash',
+              waktuBayar: paidAtIso,
+              clearWaktuBayar: !value,
+            );
+          }
+          return p;
+        }).toList();
+
+        final allPaid = updatedParticipants.isNotEmpty &&
+            updatedParticipants.every((p) => p.isPaid);
+
+        updated = bill.copyWith(
+          peserta: updatedParticipants,
+          isLunas: allPaid,
+        );
+
+        final payload = Map<String, dynamic>.from(updated.toJson())
+          ..remove('id');
+        await FirebaseFirestore.instance
+            .collection('bills')
+            .doc(bill.id)
+            .set(payload, SetOptions(merge: true));
+      } else {
+        updated = await LocalDbService.instance.saveParticipantStatusLocalFirst(
+          billId: bill.id,
+          participantId: x.p.id,
+          targetPaid: value,
+          metodeBayar: x.p.metodeBayar.isNotEmpty ? x.p.metodeBayar : 'Cash',
+          waktuBayar: value ? DateTime.now().toIso8601String() : null,
+        );
+      }
+
       if (!mounted) return;
       setState(() => _bill = updated);
     } catch (e) {

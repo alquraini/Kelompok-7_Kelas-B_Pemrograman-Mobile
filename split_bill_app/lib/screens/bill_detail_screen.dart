@@ -6,6 +6,8 @@ import '../models/bill_model.dart';
 import '../providers/auth_provider.dart';
 import '../services/local_db_service.dart';
 import '../services/sync_service.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:flutter/foundation.dart';
 
 String _rp(int v) {
   final s = v
@@ -222,9 +224,24 @@ class _BillDetailScreenState extends State<BillDetailScreen> {
 
       // Hanya tagihan dengan id yang diminta agar tidak menampilkan tagihan lain secara diam-diam.
       if (billId != null && billId.trim().isNotEmpty) {
-        matchedMap = await LocalDbService.instance.getBillById(billId.trim());
-        if (matchedMap != null) {
-          syncedInt = matchedMap['_isSynced'] == true ? 1 : 0;
+        final cleanId = billId.trim();
+        if (kIsWeb) {
+          final doc = await FirebaseFirestore.instance
+              .collection('bills')
+              .doc(cleanId)
+              .get();
+          if (doc.exists && doc.data() != null) {
+            matchedMap = <String, dynamic>{
+              ...doc.data()!,
+              'id': doc.id,
+            };
+            syncedInt = 1;
+          }
+        } else {
+          matchedMap = await LocalDbService.instance.getBillById(cleanId);
+          if (matchedMap != null) {
+            syncedInt = matchedMap['_isSynced'] == true ? 1 : 0;
+          }
         }
       }
 
@@ -296,20 +313,50 @@ class _BillDetailScreenState extends State<BillDetailScreen> {
     final paidAtIso = DateTime.now().toIso8601String();
 
     try {
-      final updated =
-          await LocalDbService.instance.saveParticipantStatusLocalFirst(
-        billId: currentBill.id,
-        participantId: m.id,
-        targetPaid: _draftPaid,
-        metodeBayar: _draftMethod.label,
-        waktuBayar: _draftPaid ? paidAtIso : null,
-        syncService: _sync,
-      );
+      BillModel updated;
+      if (kIsWeb) {
+        final updatedParticipants = currentBill.peserta.map((p) {
+          final pId = p.id.isNotEmpty ? p.id : p.nama;
+          if (pId == m.id) {
+            return p.copyWith(
+              isPaid: _draftPaid,
+              metodeBayar: _draftMethod.label,
+              waktuBayar: _draftPaid ? paidAtIso : null,
+              clearWaktuBayar: !_draftPaid,
+            );
+          }
+          return p;
+        }).toList();
+
+        final allPaid = updatedParticipants.isNotEmpty &&
+            updatedParticipants.every((p) => p.isPaid);
+
+        updated = currentBill.copyWith(
+          peserta: updatedParticipants,
+          isLunas: allPaid,
+        );
+
+        final payload = Map<String, dynamic>.from(updated.toJson())
+          ..remove('id');
+        await FirebaseFirestore.instance
+            .collection('bills')
+            .doc(currentBill.id)
+            .set(payload, SetOptions(merge: true));
+      } else {
+        updated = await LocalDbService.instance.saveParticipantStatusLocalFirst(
+          billId: currentBill.id,
+          participantId: m.id,
+          targetPaid: _draftPaid,
+          metodeBayar: _draftMethod.label,
+          waktuBayar: _draftPaid ? paidAtIso : null,
+          syncService: _sync,
+        );
+      }
 
       if (!mounted) return;
       setState(() {
         _billModel = updated;
-        _isSyncedFlag = 0;
+        _isSyncedFlag = kIsWeb ? 1 : 0;
         _editing = null;
       });
     } catch (e) {
