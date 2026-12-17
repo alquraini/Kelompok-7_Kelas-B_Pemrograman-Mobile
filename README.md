@@ -32,3 +32,8 @@ Kelompok-7_Kelas-B_Pemrograman-Mobile/
         ├── providers/      # State management, logika bisnis & routing (Anggota 2)
         ├── models/         # Struktur data & factory method JSON (Anggota 3)
         └── services/       # Integrasi Firebase, API & penyimpanan lokal (Anggota 3)
+
+##notes untuk pengembangan selanjutnya
+- riwayat bisa dihapus
+- tagihan perorangan yang sudah diinput bisa diedit(tambah item)
+- fitur scan struk
